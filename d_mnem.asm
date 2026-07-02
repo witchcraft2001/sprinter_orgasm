@@ -198,7 +198,7 @@ _add		ld a,l
 		ld c,#09	;коррекция кода
 		push hl
 		ld hl,OneCode
-		ld (_adc3+1),hl
+		ld (AdcEmitPtr),hl
 		pop hl
 		cp #11		;ADD HL,..
 		jr z,_adc4
@@ -208,12 +208,12 @@ _add		ld a,l
 		jp nz,CmndError
 		push hl
 		ld hl,PrFD_OneCode
-		ld (_adc3+1),hl
+		ld (AdcEmitPtr),hl
 		pop hl
 		jr _add2
 _add1		push hl
 		ld hl,PrDD_OneCode
-		ld (_adc3+1),hl
+		ld (AdcEmitPtr),hl
 		pop hl
 _add2		ld a,h
 		cp #11		;ADD IX/IY,HL
@@ -233,7 +233,7 @@ _adc		ld a,l
 
 _adc5		push hl
 		ld hl,PrED_OneCode
-		ld (_adc3+1),hl
+		ld (AdcEmitPtr),hl
 		pop hl
 _adc4		ld a,h
 		ld hl,Tbl_adc+2
@@ -247,7 +247,10 @@ _adc4		ld a,h
 		ld e,a
 		add hl,de
 		pop de
-_adc3		jp PrED_OneCode
+_adc3		push hl
+		ld hl,(AdcEmitPtr)
+		ex (sp),hl
+		ret
 
 Logic		ld a,h
 		or a

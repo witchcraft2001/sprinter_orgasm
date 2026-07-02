@@ -3,17 +3,16 @@ SJASMPLUS ?= sjasmplus
 OUT_DIR := out
 DIST_DIR := distr
 TARGET := $(OUT_DIR)/orgasm.exe
-CORE := $(OUT_DIR)/core.bin
-OVERLAY := $(OUT_DIR)/overlay.bin
-PACKED_CORE := $(OUT_DIR)/core.hst
+WIN0 := $(OUT_DIR)/win0.bin
+WIN1 := $(OUT_DIR)/win1.bin
 UNPACKED_TARGET := $(OUT_DIR)/orgunpk.exe
 IMAGE := $(DIST_DIR)/orgasm.img
 ZIP := $(DIST_DIR)/orgasm.zip
 SRC := orgasm.asm
-OVERLAY_SRC := overlay.asm
 LOADER_SRC := orgload.asm
-MHMT := tools/mhmt
 DEPS := \
+	win1_rt.asm \
+	overlay.asm \
 	scanstr.asm \
 	scancmnd.asm \
 	d_mnem.asm \
@@ -28,19 +27,14 @@ DEPS := \
 
 all: $(TARGET)
 
-$(CORE): $(SRC) $(OVERLAY_SRC) $(DEPS) | $(OUT_DIR)
-	$(SJASMPLUS) -DORGASM_HOST_BUILD -DORGASM_WITH_OVERLAY $(SRC)
+$(WIN0) $(WIN1): $(SRC) $(DEPS) | $(OUT_DIR)
+	$(SJASMPLUS) -DORGASM_HOST_BUILD $(SRC)
 
-$(OVERLAY): $(CORE)
-
-$(PACKED_CORE): $(CORE) $(MHMT) | $(OUT_DIR)
-	$(MHMT) -hst -zxh $(CORE) $(PACKED_CORE)
-
-$(TARGET): $(LOADER_SRC) depack.asm $(PACKED_CORE) $(OVERLAY) | $(OUT_DIR)
+$(TARGET): $(LOADER_SRC) $(WIN0) $(WIN1) | $(OUT_DIR)
 	$(SJASMPLUS) -DORGASM_HOST_BUILD --raw=$@ $(LOADER_SRC)
 
-$(UNPACKED_TARGET): $(LOADER_SRC) $(CORE) $(OVERLAY) | $(OUT_DIR)
-	$(SJASMPLUS) -DORGASM_HOST_BUILD -DORGASM_UNPACKED --raw=$@ $(LOADER_SRC)
+$(UNPACKED_TARGET): $(TARGET)
+	cp $(TARGET) $(UNPACKED_TARGET)
 
 unpacked: $(UNPACKED_TARGET)
 

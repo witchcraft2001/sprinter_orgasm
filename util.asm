@@ -197,7 +197,7 @@ NewSub		ld     a, 1
 		rst    #10
 		jp     c, ErrorDSS
 		ld     c, 0
-		ld     hl, #8000
+		ld     hl, Win2Org
 		ld     (SaveObjAdr), hl
 L0201		ld     a, c
 		push   bc

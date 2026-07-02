@@ -1,6 +1,6 @@
 # OrgAsm Manual
 
-OrgAsm v0.29 is a two-pass Z80 assembler for the Sprinter computer under DSS. The historical author is Igor Zhadinets. The current version is maintained by Dmitry Mikhalchenkov.
+OrgAsm v0.30.1 is a two-pass Z80 assembler for the Sprinter computer under DSS. The historical author is Igor Zhadinets. The current version is maintained by Dmitry Mikhalchenkov.
 
 ## Requirements
 
@@ -22,7 +22,7 @@ Options:
 - `/M` - create a symbol table.
 - `/N` - do not create the implicit output file; output is produced only by `SAVE`/`SAVEBIN` and explicitly requested service files.
 - `/S` - clear the screen before running.
-- `-DNAME[=value]` or `/DNAME[=value]` - pre-define a symbol on the command line. `-DNAME` defines `NAME` with value `1`. `-DNAME=value` evaluates `value` through the calc and assigns the result; expressions, hex (`-DBAR=#ABCD`), decimal (`-DBAR=42`), and char literals all work. Defines are installed before pass 1, so `IFDEF`, `IFNDEF`, `IF`, and any expression sees them like a source-level `DEFINE`. Source-level `DEFINE`/`UNDEFINE` is still free to override or remove them. Repeating the same name on the command line (`-DFOO -DFOO`) is a fatal error. Use this to assemble the same source under different configurations without per-config wrapper files (for example, the self-build scripts use `-DORGASM_WITH_OVERLAY -DORGASM_SELF_BUILD` and `-DORGASM_UNPACKED -DORGASM_SELF_BUILD` against the regular `orgasm.asm` and `orgload.asm`).
+- `-DNAME[=value]` or `/DNAME[=value]` - pre-define a symbol on the command line. `-DNAME` defines `NAME` with value `1`. `-DNAME=value` evaluates `value` through the calc and assigns the result; expressions, hex (`-DBAR=#ABCD`), decimal (`-DBAR=42`), and char literals all work. Defines are installed before pass 1, so `IFDEF`, `IFNDEF`, `IF`, and any expression sees them like a source-level `DEFINE`. Source-level `DEFINE`/`UNDEFINE` is still free to override or remove them. Repeating the same name on the command line (`-DFOO -DFOO`) is a fatal error. Use this to assemble the same source under different configurations without per-config wrapper files (for example, the self-build scripts use `-DORGASM_SELF_BUILD` against `orgasm.asm` and `orgload.asm`).
 
 ## Diagnostics
 

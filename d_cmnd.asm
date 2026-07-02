@@ -850,7 +850,6 @@ CV3		cp " "
 		jr _db0
 SV4		ld sp,(SaveSP)
 		ret
-SaveSP		dw 0
 ;DW ...
 _dw1		ld a,(hl)
 		inc hl
@@ -1386,7 +1385,7 @@ IB10		pop ix
 		rst #10
 		jp c,IBErrorDSS
 		pop bc
-		ld  de,#C000
+		ld  de,Win3Org
 		jr IB12
 IB11		res 6,h
 		ld (SaveObjAdr),hl

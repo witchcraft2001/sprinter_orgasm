@@ -1,5 +1,7 @@
 ;-----------------------------------------------------------------------------
-; Cold win2 overlay routines.
+; Cold resident routines and strings.
+; In the WIN0 runtime these are linked into WIN1, not mapped as a win2 code
+; overlay. The historical Overlay* names are kept to avoid touching callers.
 ;-----------------------------------------------------------------------------
 
 OverlayStart
@@ -237,7 +239,7 @@ OverlayPrTimeComp
 
 ;-----------------------------------------------------------------------------
 ; Error message lookup + print (cold strings).
-; Тело ErrorAsm и все error-helpers живут в win1, оверлей хранит только
+; Тело ErrorAsm и все error-helpers живут в основном коде, этот блок хранит
 ; таблицу сообщений и крошечный lookup+PChars.
 ;-----------------------------------------------------------------------------
 
@@ -262,10 +264,10 @@ OvErM1          dec a
                 ld a,(hl)
                 inc hl
                 ld h,(hl)
-                ld l,a           ;HL = overlay-адрес строки (#80xx)
+                ld l,a           ;HL = resident-адрес строки
                 ;Копируем строку в win1-буфер ErrMsgBuf, чтобы
                 ;WriteErrLog (в win1) мог читать её после возврата
-                ;из overlay (когда win2 уже не overlay).
+                ;из cold-блока.
                 ld de,ErrMsgBuf
                 push de
 OvErMCp         ld a,(hl)
@@ -325,9 +327,8 @@ OvEr13          db "Assertion failed",0
 
 ;-----------------------------------------------------------------------------
 ; Save infrastructure (cold — runs only at end of pass2 / per save+incbin).
-; SetWin3 в SaveRangeFile и ChDir в Prepare*Spec не трогают win2,
-; так что overlay (в win2) остаётся mapped и инструкции продолжают
-; извлекаться корректно. Win1-callers заходят через тонкие трамплины.
+; В WIN0 runtime этот код резидентен в win1. SetWin3 в SaveRangeFile и ChDir
+; в Prepare*Spec не трогают win1, поэтому код и стек остаются доступны.
 ;-----------------------------------------------------------------------------
 
 OvSaveDirectiveFiles
@@ -430,7 +431,7 @@ OvSRF3          push de
                 ld a,h
                 or l
                 jr nz,OvSRF5
-                ld hl,#c000
+                ld hl,Win3Org
                 ld a,(SaveCurPage)
                 inc a
                 ld (SaveCurPage),a
@@ -550,7 +551,7 @@ OvESD3          pop hl
                 ret
 
 ;OvPrepareReadSpec ожидает HL=имя файла в (SaveNamePtr). Win1-трамплин
-;PrepareReadSpec пресетит SaveNamePtr перед jp CallOverlay.
+;PrepareReadSpec пресетит SaveNamePtr перед jp OvPrepareReadSpec.
 OvPrepareReadSpec
                 ld hl,(SaveNamePtr)
                 ld (SaveDirPtr),hl
@@ -662,9 +663,3 @@ OvRestoreCurPath
 RootDirPath     db '\',0
 
 OverlayEnd
-                ifdef ORGASM_HOST_BUILD
-                savebin "out/overlay.bin",OverlayStart,OverlayEnd-OverlayStart
-                endif
-                ifdef ORGASM_SELF_BUILD
-                savebin "OUT\OVERLAY.BIN",OverlayStart,OverlayEnd-OverlayStart
-                endif

@@ -21,8 +21,9 @@ GeneralFail	equ #91
 UserError	equ #12
 AssertionEr	equ #13
 
-;ErrorAsm — полная реализация в win1. В overlay вынесена только
-;таблица сообщений и lookup+print строки (см. OverlayPrintErrMsg).
+;ErrorAsm — полная реализация в основном коде. В resident cold-блок
+;вынесена только таблица сообщений и lookup+print строки
+;(см. OverlayPrintErrMsg).
 ;Всё, что трогает source-память через win2/win3 (location, log,
 ;source-line print, underline) выполняется здесь, где win-mapping
 ;соответствует обычному состоянию parser'а.
@@ -39,8 +40,7 @@ ErrorAsm
 		;OverlayPrintErrMsg сохраняет HL/DE/BC, печатает строку
 		;и записывает её адрес в ErrMsgPtr для последующего
 		;использования в WriteErrLog.
-		ld hl,OverlayPrintErrMsg
-		call CallOverlay
+		call OverlayPrintErrMsg
 		ld hl,ErrCRLF
 		ld c,PChars
 		rst #10		;перевод строки
@@ -120,6 +120,5 @@ ErAsmFatal	push hl
 		ld c,PChars
 		rst #10
 		pop hl
-		ld hl,OverlayPrintErrors
-		call CallOverlay
+		call OverlayPrintErrors
 		jp ExitDSS

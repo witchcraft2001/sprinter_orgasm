@@ -3,7 +3,7 @@
 ;                  │║   ║│├╬══╦╩┤│║  ─╦┬├╬═══╬┤└╩═══╦┐│║ ║ ║│
 ;                  └╩═══╩┘└╩  ╚═┘└╩═══╩┘└╩   ╩┘└╩═══╩┘└╩   ╩┘
 ;
-; OrgAsm v0.29 is 2-pass assembler for Sprinter computer that was created
+; OrgAsm v0.30.1 is 2-pass assembler for Sprinter computer that was created
 ; by Igor Zhadinets in late 2002 - early 2003. Source code of historical v0.28 was
 ; reverse-engineered back from binary v0.28beta and based on availavle
 ; source code of older version 0.15 (newer source codes were lost).
@@ -21,9 +21,18 @@
                 device zxspectrum128
                 endif
 
-Start           equ #4100
-CoreCommandLine equ #4000
-OverlayBase     equ #8000
+Win0CodeOrg     equ #0180
+Win1Org         equ #4000
+Win2Org         equ #8000
+Win3Org         equ #c000
+Win2Last        equ Win3Org-1
+Win1StackTop    equ #7ff0
+BootDSSPage     equ #0040
+BootP0Page      equ #0041
+BootP1Page      equ #0042
+BootCommandLine equ #0080
+Start           equ Win0CodeOrg
+CoreCommandLine equ Win1Org
                 org Start
 
 ;
@@ -79,12 +88,20 @@ Page2           equ #c2
 Page3           equ #e2
 
 Main
-                ld (OverlayID),a
-                ;Сразу ставим SP в win1, чтобы overlay-вызовы (CurSpec
-                ;при разборе cmdline и др.) могли безопасно делать
-                ;SetWin2 — иначе SP в #bfff (win2 = loader page) уезжает
-                ;вместе со swap'ом win2 на overlay page и стек "теряется".
-                ld sp,#7fff
+                di
+                ld sp,Win1StackTop
+                ld a,(BootDSSPage)
+                ld (WrtDSSPage),a
+                ld a,(BootP0Page)
+                ld (WrtP0Page),a
+                ld a,(BootP1Page)
+                ld (WrtP1Page),a
+                call InstallVectors
+                ld hl,BootCommandLine
+                ld de,CoreCommandLine
+                ld bc,128
+                ldir
+                ei
                 ld c,SysTime
                 rst #10         ;время начала компиляции
                 ld (TimeComp+1),hl
@@ -379,8 +396,6 @@ ACDAdd          pop hl
                 pop hl
                 jr ACDLoop
 
-DupCmdlineDef   db 13,10,"Duplicate command-line define",13,10,0
-
 ComStr4         ld hl,(OutFAdr)
                 call CurSpec    ;создаем имя выходного файла
                 ld a,"e"
@@ -463,7 +478,7 @@ ComStr9         ld hl,(RepFAdr) ;создаем имя файла-репорта
 ;                ld (hl),b       ;физ.номер страницы, включенной в 3-е окно
 
                 ;ld sp,#7fff — теперь делается в самом начале Main,
-                ;до любых overlay-вызовов из cmdline-парсинга.
+                ;до любых cold resident-вызовов из cmdline-парсинга.
                 call MemInfoTotal
                 call MemInfoFree
 
@@ -531,7 +546,7 @@ AsmF2           ld hl,CRLF
                 ld (OutputActive),a
                 dec a
                 ld (CondActive),a
-                ld hl,#8000
+                ld hl,Win2Org
                 ld (SaveObjAdr),hl
                 call ResetObjMap
                 ld hl,#8100
@@ -546,7 +561,7 @@ AsmF2           ld hl,CRLF
                 ld (SomeBuf),a ; новый буфер добавленный в v0.2X
                 inc a
                 ld (NumOpenFile),a
-                ld hl,#8000
+                ld hl,Win2Org
                 xor a
 
 NextOnPage      ld (TextPage),a ;лог.номер банки с исходником
@@ -748,8 +763,7 @@ AsmF4           ld a,(PhaseFlag);вначале проверяем все фла
                 ld c,PChars
                 rst #10         ;перевод строки
                 pop hl
-                ld hl,OverlayPrintErrors
-                call CallOverlay;печать сообщения о кол-ве ошибок
+                call OverlayPrintErrors ;печать сообщения о кол-ве ошибок
                 jp ExitDSS
 
 AsmF3           ld c,Cursor
@@ -850,14 +864,13 @@ SOF04           ld de,OverlaySavingText ;пропускаем CRLF
 ;
 ;Расчет времени компиляции
 ;
-TimeCalc        ld hl,OverlayTimeCalc
-                call CallOverlay
+TimeCalc        call OverlayTimeCalc
                 jp ExitDSS
 
 ;Error infrastructure (PrintErrLocation/WriteErrLog/...) живёт в win1:
 ;она работает с source-памятью через win2/win3 (через SetBankAsm) и
 ;вызывает DSS (Cursor/WrChar/Write), которые местами трогают win-mapping.
-;В overlay'е остались только холодные строки сообщений + lookup+print
+;В cold resident-блоке остались только строки сообщений + lookup+print
 ;(OverlayPrintErrMsg). Сама ErrorAsm в error.asm зовёт overlay только
 ;для печати строки сообщения, всё остальное (location, log, source-line,
 ;underline) делает в win1.
@@ -1193,7 +1206,7 @@ SOF1            push af
                 jr z,SOF100
 
                 ld de,16384     ;объем записываемого кода
-                ld hl,#c000     ;начало в памяти
+                ld hl,Win3Org   ;начало в памяти
                 ld a,(OpenFile) ;файловый манипулятор
                 ld c,Write
                 rst #10         ;запись блока в память
@@ -1214,12 +1227,12 @@ SOF100          pop bc
                 jr SOF101
 SOF102
                 or a
-                ld bc,#8000
+                ld bc,Win2Org
                 ld hl,(SaveObjAdr)
                 sbc hl,bc       ;вычисление объема хвоста файла
 SOF101
                 ex de,hl
-                ld hl,#c000     ;начало кода
+                ld hl,Win3Org   ;начало кода
                 ld a,(OpenFile) ;файловый манипулятор
                 ld c,Write
                 rst #10         ;запись остатка файла
@@ -1242,27 +1255,21 @@ SOF101
 ;которые живут вне overlay (SaveOutF, _include, _incbin, ComStr*).
 
 SaveDirectiveFiles
-                ld hl,OvSaveDirectiveFiles
-                jp CallOverlay
+                jp OvSaveDirectiveFiles
 
 ;Трамплины SaveCurPath/RestoreCurPath — без аргументов.
-SaveCurPath     ld hl,OvSaveCurPath
-                jp CallOverlay
+SaveCurPath     jp OvSaveCurPath
 
-RestoreCurPath  ld hl,OvRestoreCurPath
-                jp CallOverlay
+RestoreCurPath  jp OvRestoreCurPath
 
 ;PrepareReadSpec и CurSpec получают входной HL через SaveNamePtr —
-;CallOverlay использует HL под адрес overlay-функции, поэтому
-;аргумент пробрасываем через win1-переменную.
+;перед прямым переходом аргумент пробрасываем через win1-переменную.
 PrepareReadSpec
                 ld (SaveNamePtr),hl
-                ld hl,OvPrepareReadSpec
-                jp CallOverlay
+                jp OvPrepareReadSpec
 
 CurSpec         ld (SaveNamePtr),hl
-                ld hl,OvCurSpec
-                jp CallOverlay
+                jp OvCurSpec
 
 ResetObjMap    xor a
                 ld (ObjSegCount),a
@@ -1340,7 +1347,7 @@ UOSE9           pop hl
 
 CurrentObjOffset
                 ld hl,(SaveObjAdr)
-                ld de,#8000
+                ld de,Win2Org
                 or a
                 sbc hl,de
                 ld a,(OutFileID+1)
@@ -1613,60 +1620,19 @@ ExtMemLF1       inc b
 
                 pop bc
                 dec b
-                ld hl,#c000     ;корректируем адрес загрузки
+                ld hl,Win3Org   ;корректируем адрес загрузки
                 ret
 
 ;Вывод на экран строки с информацией о свободной памяти
 ;
-MemInfoFree     ld hl,OverlayMemInfoFree
-                jp CallOverlay
+MemInfoFree     jp OverlayMemInfoFree
 ;
 ;Выводит на экран строку с информацией об общей памяти
 ;
-MemInfoTotal    ld hl,OverlayMemInfoTotal
-                jp CallOverlay
+MemInfoTotal    jp OverlayMemInfoTotal
 
 PrintOverlayString
-                ld hl,OverlayPrintString
-                jp CallOverlay
-
-CallOverlay     in a,(Page2)
-                push af
-                push de
-                call MapOverlay
-                pop de
-                push hl
-                ld hl,OverlayReturn
-                ex (sp),hl
-                jp (hl)
-
-OverlayReturn   pop af
-                out (Page2),a
-                ret
-
-JumpOverlay     push af
-                call MapOverlay
-                pop af
-                jp (hl)
-
-MapOverlay      push hl
-                push bc         ;BC сохраняем, чтобы caller'ы (например
-                                ;ErrorAsm с B=кодом ошибки) не теряли его
-                                ;через CallOverlay
-                ld a,(OverlayID)
-                ld b,0
-                ld c,SetWin2
-                rst #10
-                jr c,OverlayMapError
-                pop bc
-                pop hl
-                ret
-
-OverlayMapError pop bc
-                pop hl
-                ld b,1
-                ld c,Exit
-                rst #10
+                jp OverlayPrintString
 ;
 ;Производит перевод кол-ва банок в кБ с преобразованием в строку символов
 ;
@@ -1844,13 +1810,11 @@ DSS;             ld (StackPr),sp ;запоминаем текущий стек �
 ;
 ;Выход в DSS с освобождением занятой памяти и закрытием файла
 ;
-ExitDSS         ld hl,OverlayExitDSS
-                jp JumpOverlay
+ExitDSS         jp OverlayExitDSS
 ;
 ;Выход из программы с ошибкой
 ;
-ErrorDSS1       ld hl,OverlayErrorDSS1
-                jp JumpOverlay
+ErrorDSS1       jp OverlayErrorDSS1
 ErrorDSS
 ;                push af
 ;                ld a,(PageW2)
@@ -1858,8 +1822,7 @@ ErrorDSS
 ;                pop af
 ;                ld sp,#bfff     ;установили стек
 ;
-Error           ld hl,OverlayError
-                jp JumpOverlay
+Error           jp OverlayError
 
 ;                include scanstr
 ;                include scancmnd
@@ -1884,6 +1847,13 @@ Error           ld hl,OverlayError
 ;                include "debug.asm"
 ;
 ;
+Win0End
+
+                org Win1Org
+Win1Start
+                ds 256         ;CoreCommandLine/ErrNameBuf/MainFileName
+                include "win1_rt.asm"
+
 ErrorPort       db "Invalid RAM-port",13,10,0
 PassText        db "Pass 1",13,10,0
 Asembling       db "Current line: 00000",13,0
@@ -1894,8 +1864,9 @@ ErrColonSpace   db ": ",0
 ErrCRLF         db 13,10,0
 CRLF            db 10,13,0
 ErrMsgBuf       ds 48           ;буфер под копию сообщения ошибки
-                                ;(оверлей кладёт сюда строку для WriteErrLog)
+                                ;(cold-блок кладёт сюда строку для WriteErrLog)
 OkText          db "O'Key!",13,10,0
+DupCmdlineDef   db 13,10,"Duplicate command-line define",13,10,0
 
 OpenFile        db 0            ;признак откр.файла (<>0 - есть откр.файл)
 ;OpenMem         db 0            ;кол-во занятых блоков памяти
@@ -1917,13 +1888,13 @@ ErrOpenFile     db 0            ;манипулятор файла ошибок
 ErrNameFlag     db 0            ;#ff - имя файла ошибок задано явно
 ErrNameExt      db 0            ;#ff - в имени файла ошибок есть расширение
 ErrMsgPtr       dw 0            ;адрес текста последней ошибки
-OverlayID       db 0            ;id блока с overlay-кодом в win2
 PCExpr1First    db 0            ;первый символ выражения 1-го операнда
 PCExpr1Adr      dw 0            ;адрес выражения 1-го операнда
 PCExpr2First    db 0            ;первый символ выражения 2-го операнда
 PCExpr2Adr      dw 0            ;адрес выражения 2-го операнда
 PCExprIndex     db 0            ;номер разбираемого операнда
 RelExprIndex    db 0            ;номер операнда относительного перехода
+AdcEmitPtr      dw 0            ;emit-рутина для ADD/ADC/SBC
 ;ErrNameBuf и MainFileName переиспользуют память CoreCommandLine
 ;(#4000-#40FF). Командная строка нужна только в Main для парсинга
 ;и копируется в ComBuffer; после этого область #4000 свободна.
@@ -1939,11 +1910,11 @@ PhaseFlag       db 0            ;#00 - не было PHASE
                                 ;#ff - установлен PHASE
 New1            dw #8100        ; появилось в v0.2X
 New2            dw #8100        ; появилось в v0.2X
-New3            dw #bfff        ; появилось в v0.2X
+New3            dw Win2Last     ; появилось в v0.2X
 
 EndLabel        db #00          ;старший байт конца таблицы меток
 
-SaveObjAdr      dw #8000        ;адрес записи байта obj-кода в память
+SaveObjAdr      dw Win2Org      ;адрес записи байта obj-кода в память
 SaveOutID       dw 0            ;сохраненный ID/размер выходного кода
 SaveOutLen      dw 0            ;сохраненная длина EXE-кода
 SaveExeFlag     db 0            ;сохраненный признак генерации EXE-префикса
@@ -1993,9 +1964,10 @@ OutputActive    db 0            ;#ff - открыт диапазон OUTPUT
 OutputStart     dw 0            ;начальный адрес диапазона OUTPUT
 OutputReqPtr    dw 0            ;адрес записи OUTPUT в таблице SAVE
 OutputReqLenPtr dw 0            ;адрес длины в записи SAVE для OUTEND
+SaveSP          dw 0            ;сохранение SP при разборе DB/DW
 NumOpenFile     db #00          ;порядковый номер открываемого файла
 CurrentFile     db #ff          ;номер текущего ассемблируемого файла
-AdrOpenFile     dw #bfff        ;адрес начала загрузки очередного файла -1
+AdrOpenFile     dw Win2Last     ;адрес начала загрузки очередного файла -1
 MaxLoadFile     equ 64          ;максимальное количество исходных файлов
 LoadFileRecSize equ 12          ;размер записи TblLoadFile
                 ;+0 - номер банки загрузки файла -1 (1)
@@ -2006,7 +1978,7 @@ LoadFileRecSize equ 12          ;размер записи TblLoadFile
                 ;+8 - номер файла возврата (1)
                 ;+9 - банк строки с именем файла или #ff для основного файла (1)
                 ;+10 - адрес строки с именем файла (2)
-TabLabel        equ #8000       ;начало таблицы меток
+TabLabel        equ Win2Org     ;начало таблицы меток
 MaxSaveReq      equ 8
 SaveReqNameLen  equ 64
 SaveReqSize     equ SaveReqNameLen+4
@@ -2019,25 +1991,9 @@ MaxCond         equ 16
 CondParent      ds MaxCond      ;активность родительского блока
 CondSeen        ds MaxCond      ;истинная ветка текущего IF уже была
 CondAct         ds MaxCond      ;активность текущего уровня
+
+                include "overlay.asm"
 CoreEnd
-                ; Диагностика: фиксируем layout host-сборки, чтобы заметить
-                ; неожиданные сдвиги core. На target target-калькулятор
-                ; криво обрабатывает форму "label = literal", поэтому
-                ; ассерты прячем под ORGASM_HOST_BUILD.
-                ifdef ORGASM_HOST_BUILD
-                assert Start = #4100, "ASRT Start"
-                assert OverlayID = #7007, "ASRT OverlayID"
-                assert TimeComp = #7799, "ASRT TimeComp"
-                assert TimeComp+1 = #779A, "ASRT TimeComp+1"
-                assert CoreEnd = #7779, "ASRT CoreEnd"
-                assert CoreEnd-Start = #3679, "ASRT CoreEnd-Start"
-                endif
-                ifdef ORGASM_HOST_BUILD
-                savebin "out/core.bin",Start,CoreEnd-Start
-                endif
-                ifdef ORGASM_SELF_BUILD
-                savebin "OUT\CORE.BIN",Start,CoreEnd-Start
-                endif
 ;FileID          equ $           ;id открытого файла (1)
 ;MemID           equ FileID+1    ;адрес таблицы выделенной памяти (2)
 ;MemID           equ $           ;адрес таблицы выделенной памяти (2)
@@ -2087,12 +2043,21 @@ ComBuffer       equ StackNum+96 ;начало буфера параметров 
                 ; иначе записи в командную строку и спецификации файлов уходят
                 ; в win2 поверх таблицы меток. См. инцидент 2026-05-07.
                 ifdef ORGASM_HOST_BUILD
-                assert ComBuffer + 128 <= #8000, "ASRT ComBuffer overflows win1"
+                assert Start = #0180, "ASRT Start"
+                assert Win0End <= #4000, "ASRT Win0End"
+                assert Win1Start = #4000, "ASRT Win1Start"
+                assert CoreCommandLine = #4000, "ASRT CoreCommandLine"
+                assert CoreEnd < Win1StackTop, "ASRT CoreEnd"
+                assert ComBuffer + 128 <= Win1StackTop, "ASRT ComBuffer overflows win1"
                 endif
 
-                ifdef ORGASM_WITH_OVERLAY
-                org OverlayBase
-                include "overlay.asm"
+                ifdef ORGASM_HOST_BUILD
+                savebin "out/win0.bin",Start,Win0End-Start
+                savebin "out/win1.bin",Win1Start,CoreEnd-Win1Start
+                endif
+                ifdef ORGASM_SELF_BUILD
+                savebin "OUT\WIN0.BIN",Start,Win0End-Start
+                savebin "OUT\WIN1.BIN",Win1Start,CoreEnd-Win1Start
                 endif
 
 ;                END

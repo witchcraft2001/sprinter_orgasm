@@ -62,9 +62,9 @@ This file tracks the staged work needed to add practical sjasmplus source compat
   - [x] keep source-level `DEFINE`/`UNDEFINE` behavior unchanged after startup, so a source can intentionally override or remove a command-line define if it already can do that for any other define;
   - [x] duplicate `-DNAME -DNAME` is a fatal error ("Duplicate command-line define") — explicit, no silent override.
   - [x] add `examples/CMDDEF/` with `MAIN.ASM` + `build.bat` exercising 4 scenarios.
-  - [x] support `ORGASM_UNPACKED` use case: `orgasm orgload.asm /N -DORGASM_UNPACKED -DORGASM_SELF_BUILD`. Wrappers `ORGSELF.ASM`/`ORGLDUP.ASM` removed; `savebin` for `OUT\CORE.BIN`/`OUT\OVERLAY.BIN`/`OUT\ORGASM.EXE` now lives in `orgasm.asm`/`orgload.asm` under `ifdef ORGASM_SELF_BUILD` blocks.
+  - [x] support the self-build use case: `orgasm orgload.asm /N -DORGASM_SELF_BUILD`. Wrappers `ORGSELF.ASM`/`ORGLDUP.ASM` removed; `savebin` for `OUT\WIN0.BIN`/`OUT\WIN1.BIN`/`OUT\ORGASM.EXE` now lives in `orgasm.asm`/`orgload.asm` under `ifdef ORGASM_SELF_BUILD` blocks.
   - [x] document the option in both manuals.
-- [x] Verify OrgAsm-on-OrgAsm assembly: build OrgAsm with sjasmplus, then assemble the same source with OrgAsm and compare binaries. Target self-build (`SELFBLD.BAT`) produces byte-identical `CORE.BIN` (13945), `OVERLAY.BIN` (2224), and `ORGASM.EXE` (16814) versus the host `make` artifacts.
+- [x] Verify OrgAsm-on-OrgAsm assembly: build OrgAsm with sjasmplus, then assemble the same source with OrgAsm and compare binaries. The historical target self-build produced byte-identical `CORE.BIN`/`OVERLAY.BIN` artifacts before the WIN0 runtime migration; re-verify this checkpoint against `WIN0.BIN`/`WIN1.BIN` after target testing.
 - [x] Document `SAVE`/`SAVEBIN`, `OUTPUT`/`OUTEND`, `/N`, and data aliases in `docs/` in Russian and English, then update `README`, `README.eng`, and `HISTORY` as summaries/pointers.
 
 ## Stage 3: Conditional Compilation
@@ -168,17 +168,91 @@ Open questions to resolve before starting implementation:
 
 ## Long-Term Memory Model
 
-- [ ] Reserve `win2` as a permanent OrgAsm data page to stop resident-code growth in `win1` from competing with the stack and command-line buffers:
-  - `win1 #4000..#7FFF`: resident code
-  - `win2 #8000..#BFFF`: permanent OrgAsm data, including stack, `ComBuffer`, `SaveReqTable`, `TblLoadFile`, and large temporary buffers
-  - `win3 #C000..#FFFF`: the only bank-switched data window for source text, labels, object code, and report/log data
-- [ ] Before changing the memory model, introduce a small access layer for bank-switched source/object/label/report blocks so code no longer assumes a contiguous `win2+win3` 32K data window.
-- [ ] Audit and rewrite all direct `SetWin2`/`SetWin3`, `Page2`/`Page3`, `#8000`/`#C000`, and `bit 6,h` boundary assumptions as part of the memory-model migration.
+- [x] Replace the current resident-win1 + win2 code-overlay model with the checked
+  WIN0-owned runtime used by `sprinter_fido_editor` and
+  `sdcc45-sprinter-sdk/lib/win0`:
+  - `win0 #0000..#3FFF`: OrgAsm code page, with boot params at `#0040`,
+    command-line handoff at `#0080`, RST vector stubs at `#0008/#0010/#0030/#0038`,
+    and the main parser/compiler code starting at `#0180`.
+  - `win1 #4000..#7FFF`: never-swapped resident page containing RST trampoline
+    bodies, page-table variables, stack, command-line copy, mutable compiler
+    state, and all DSS/BIOS-visible strings and buffers.
+  - `win2 #8000..#BFFF`: primary bank-switched OrgAsm data window, restoring
+    its original use for labels/source/object/report data instead of current
+    code overlay execution.
+  - `win3 #C000..#FFFF`: secondary bank-switched OrgAsm data window for source
+    text, labels, object code, report/log data, and large read/write chunks.
+- [x] Keep the first migration deliberately non-generic: do not add WIN0 pointer
+  staging buffers. Instead, move every object that may be passed to DSS/BIOS
+  into win1/win2/win3 by construction:
+  - command-line parser buffers: `ComBuffer`, `ErrNameBuf`, `MainFileName`;
+  - file/path/spec buffers: include/incbin names, `SaveCurDir`, `SaveReqTable`,
+    `ObjSegTable`, `TblLoadFile`, error-log names and line buffers;
+  - strings passed to `PChars`, `WrChar`/BIOS helpers, or copied into DSS-visible
+    buffers, including the current `overlay.asm` text resources;
+  - read/write buffers for `Read_`, `Write`, `CurDir`, `ChDir`, `MkDir`,
+    `Create`, `Open`, `Delete`, and deferred `SAVE` output.
+- [x] Rework the executable loader around a 512-byte DSS preloader layout:
+  - stage-1 loader runs at `#8100` while DSS still owns win0 and the EXE file is
+    open;
+  - it reads a size table plus `win0.bin` and `win1.bin`, allocates pages via
+    `Dss.GetMem`, resolves physical pages, writes boot params to P0, copies the
+    PSP command line for handoff, maps P0/P1, and jumps to `#0180`;
+  - preserve target-side self-build by keeping an assembly path that can emit
+    the complete EXE from `OUT\WIN0.BIN`/`OUT\WIN1.BIN`, not only a host Python
+    packer.
+- [x] Add a small WIN1 runtime module:
+  - RST trampolines for BIOS (`#08`), DSS (`#10`), mouse if needed (`#30`), and
+    IM1 (`#38`) that swap only win0 to the DSS page and restore P0/P1 before
+    returning;
+  - `install_vectors` to write JP stubs into the P0 vector area;
+  - checked wrappers for fatal DSS errors and existing `DSS` helper semantics,
+    so old call sites can be migrated without losing error handling.
+- [x] Fold or relocate the current `overlay.asm` routines:
+  - move cold routines that call DSS/BIOS and all their strings into resident
+    WIN1/WIN0 code/data as space allows;
+  - remove `CallOverlay`, `JumpOverlay`, `MapOverlay`, `OverlayID`, and the
+    loader's overlay-page allocation once no caller depends on win2 code;
+  - keep a future optional win2/win3 cold-code overlay only if WIN0+WIN1 space
+    actually overflows after the pointer audit.
+- [x] Introduce layout constants and assertions before moving large blocks:
+  - `WIN0_CODE_ORG = #0180`, `WIN1_ORG = #4000`, `WIN1_STACK_TOP` near `#7FF0`,
+    and explicit reserves for boot params, command-line handoff, and trampoline
+    scratch;
+  - host-build asserts for `win0_end <= #4000`, `win1_end < WIN1_STACK_TOP`,
+    and enough stack gap above resident data;
+  - symbol-build notes replacing the old `Start #4100`, `ComBuffer near #7D00`,
+    `TabLabel #8000` checklist.
+- [ ] Audit and rewrite direct memory-window assumptions in compiler data paths:
+  - `SetWin2`/`SetWin3`, `Page2`/`Page3`, raw `out (Page2/Page3),a`;
+  - hard-coded `#8000`, `#BFFF`, `#C000`, `#FFFF`, `TabLabel`, `SaveObjAdr`,
+    `AdrOpenFile`, and `bit 6,h` boundary tests;
+  - clarify which routines operate on banked project data and which must stay
+    resident because they own the current mapping.
+  - [x] Remove remaining self-modifying code in the WIN0 code page, currently
+    `_adc3+1` patching in `d_mnem.asm`, or prove and document why it is safe.
+  - [x] Move the remaining WIN0 string passed to DSS (`DupCmdlineDef`) into
+    WIN1 resident data.
+  - [x] Introduce explicit `Win2Org`, `Win3Org`, and `Win2Last` constants for
+    direct window-boundary assumptions used by source/object load-save paths.
+  - [x] Remove unused `OverlayID` state left from the old win2 code-overlay
+    loader.
+  - [x] Replace remaining `CallOverlay`/`JumpOverlay` indirections with direct
+    calls/jumps to resident cold routines.
+- [ ] Verification for the migration:
+  - [x] `make` builds the new EXE and size asserts pass;
+  - [x] `make image` writes a fresh `distr/orgasm.img` for target/emulator testing;
+  - self-build still emits byte-identical or intentionally documented
+    `WIN0.BIN`/`WIN1.BIN`/`ORGASM.EXE` artifacts;
+  - existing examples still assemble on target, including `/L` diagnostics and
+    `SAVE`/`SAVEBIN` paths;
+  - repository build notes and `HISTORY` describe the new runtime layout; user
+    manuals stay focused on assembler behavior.
 
 ## Verification Checklist
 
-- [ ] `make` builds `out/orgasm.exe`.
-- [ ] `make dist` builds distribution artifacts.
+- [x] `make` builds `out/orgasm.exe`.
+- [x] `make dist` builds distribution artifacts.
 - [ ] Existing examples still compile as expected.
 - [ ] Every stage with compiler behavior changes includes at least one ASM example that exercises the new behavior.
 - [ ] `examples/ERRORS` still produces useful `/L` diagnostics only when errors are present.
