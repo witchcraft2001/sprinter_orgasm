@@ -353,6 +353,31 @@ ComStr14        push bc ; новое в v0.2X
                 pop bc
                 jp ComStr13
 
+;InitDeviceState: однократная инициализация state'а DEVICE-режима.
+;Вызывается из Main перед ApplyCmdlineDefs. Сбрасывает DeviceMode в 0
+;(линейный backend, текущее поведение OrgAsm один-в-один), помечает
+;все слоты как unmapped (#FF) и обнуляет таблицу выделенных DSS-страниц
+;на виртуальные. Pass-2 этот state не трогает — только директивы
+;DEVICE/SLOT/MMU/PAGE.
+InitDeviceState xor a
+                ld (DeviceMode),a
+                ld (DeviceMaxPages),a
+                ld (DevCurSlot),a
+                ld hl,DevSlotPage
+                ld (hl),#ff
+                inc hl
+                ld (hl),#ff
+                inc hl
+                ld (hl),#ff
+                inc hl
+                ld (hl),#ff
+                ld hl,DevPageDSSId
+                ld de,DevPageDSSId+1
+                ld bc,MaxDevPages-1
+                ld (hl),0
+                ldir
+                ret
+
 ;ApplyCmdlineDefs: проходит по CmdlineDefBuf и заносит каждую запись
 ;NAME\0VALUE<CR> в таблицу меток через CondNewLabel. После GetVar2
 ;HL автоматически указывает на следующую запись (CR — терминатор
@@ -495,6 +520,8 @@ ComStr9         ld hl,(RepFAdr) ;создаем имя файла-репорта
                 jp c,Error
                 xor a
                 ld (TabLabel),a ;инициализация таблицы меток
+
+                call InitDeviceState ;DEVICE-режим выключен, слоты не назначены
 
                 call ApplyCmdlineDefs ;вносим cmdline -DNAME[=value] метки
 
@@ -787,6 +814,9 @@ AsmF3           ld c,Cursor
 ;Запись производится страницами по 16к через 3-е окно
 ;
 SaveOutF        call SaveDirectiveFiles
+                ld a,(DeviceMode)
+                or a
+                jp nz,TimeCalc
                 ld a,(NoOutFlag)
                 or a
                 jr nz,SOF02
@@ -1343,6 +1373,149 @@ UOSE9           pop hl
                 pop de
                 pop bc
                 pop af
+                ret
+
+DevObjCopy
+                ld a,(Pass)
+                or a
+                jp z,OC2
+                push hl
+                push bc
+                push de
+                call DevWriteBlock
+                pop de
+                pop bc
+                pop hl
+                jp OC2
+
+DevWriteBlock
+DevWB1          ld a,b
+                or a
+                ret z
+                push hl
+                call DevMapPcWrite
+                ld c,b
+                ld a,h
+                cp #ff
+                jr nz,DevWB2
+                ld a,l
+                add a,b
+                jr nc,DevWB2
+                xor a
+                sub l
+                ld c,a
+DevWB2          ld a,b
+                sub c
+                push af
+                ld a,c
+                push af
+                ld b,0
+                ex de,hl
+                ldir
+                ex de,hl
+                pop af
+                ld c,a
+                ld b,0
+                pop af
+                ex af,af' ;'
+                pop hl
+                add hl,bc
+                ex af,af' ;'
+                ld b,a
+                jr DevWB1
+
+DevMapPcWrite
+                push bc
+                push de
+                push hl
+                ld a,h
+                rlca
+                rlca
+                and 3
+                ld c,a
+                ld b,0
+                ld hl,DevSlotPage
+                add hl,bc
+                ld a,(hl)
+                cp #ff
+                jr nz,DevMPW1
+                ld a,c
+                ld (hl),a
+DevMPW1         call DevMapPageWrite
+                pop hl
+                ld a,h
+                and #3f
+                or #c0
+                ld h,a
+                pop de
+                pop bc
+                ret
+
+DevMapPageWrite
+                call DevCheckPage
+                ld c,a
+                ld b,0
+                ld hl,DevPageDSSId
+                add hl,bc
+                ld a,(hl)
+                or a
+                jr nz,DevMPWHave
+                push hl
+                ld b,1
+                ld c,GetMem
+                rst #10
+                jp c,Error
+                pop hl
+                ld (hl),a
+                call DevMapIdWin3
+                jp DevZeroWin3
+DevMPWHave      jp DevMapIdWin3
+
+DevCheckPage
+                ld c,a
+                ld a,(DeviceMaxPages)
+                or a
+                jr z,DevPageError
+                cp c
+                jr z,DevPageError
+                jr c,DevPageError
+                ld a,c
+                ret
+DevPageError    ld a,#1f
+                jp Error
+
+DevMapIdWin3
+                ld b,0
+                ld c,SetWin3
+                rst #10
+                jp c,Error
+                ret
+
+DevZeroWin3
+                ld hl,Win3Org
+                ld de,Win3Org+1
+                ld bc,#3fff
+                ld (hl),0
+                ldir
+                ret
+
+DevFreePages
+                ld hl,DevPageDSSId
+                ld b,MaxDevPages
+DevFree1        ld a,(hl)
+                or a
+                jr z,DevFree2
+                push hl
+                push bc
+                ld c,FreeMem
+                rst #10
+                jp c,Error
+                pop bc
+                pop hl
+                xor a
+                ld (hl),a
+DevFree2        inc hl
+                djnz DevFree1
                 ret
 
 CurrentObjOffset
@@ -1921,8 +2094,14 @@ SaveExeFlag     db 0            ;сохраненный признак гене�
 SaveReqCount    db 0            ;количество директив SAVE/SAVEBIN
 SaveReqPtr      dw SaveReqTable ;следующая запись SAVE/SAVEBIN
 SaveReqCur      dw 0            ;текущая запись при сохранении
+SaveReqTypeTmp  db 0            ;тип текущей записи SAVE*
+SaveReqPageTmp  db 0            ;страница текущей SAVEDEV-записи
+SaveReqSlotsTmp ds 4            ;snapshot slot->page для device SAVEBIN
 SaveStartTmp    dw 0            ;рабочий адрес SAVE/SAVEBIN
 SaveLenTmp      dw 0            ;рабочая длина SAVE/SAVEBIN
+SaveChunkTmp    dw 0            ;рабочая длина очередного device-блока
+IncBinLoopTmp   dw 0            ;оставшиеся 64K-сегменты INCBIN
+IncBinRemainTmp dw 0            ;оставшиеся байты текущего сегмента INCBIN
 SaveObjOffTmp   dw 0            ;смещение SAVE/SAVEBIN в объектном блоке
 SaveOff         dw 0            ;рабочее смещение в окне #c000
 SaveCurPage     db 0            ;рабочая страница выходного блока
@@ -1980,8 +2159,12 @@ LoadFileRecSize equ 12          ;размер записи TblLoadFile
                 ;+10 - адрес строки с именем файла (2)
 TabLabel        equ Win2Org     ;начало таблицы меток
 MaxSaveReq      equ 8
+SaveReqTypeLinear equ 0
+SaveReqTypeDevMap equ 1
+SaveReqTypeDevPage equ 2
 SaveReqNameLen  equ 64
-SaveReqSize     equ SaveReqNameLen+4
+SaveReqNameOff  equ 10          ;start,len,type,page,slots[4]
+SaveReqSize     equ SaveReqNameOff+SaveReqNameLen
 SaveReqTable    ds SaveReqSize*MaxSaveReq
 MaxObjSeg       equ 32
 ObjSegSize      equ 6
@@ -1991,6 +2174,19 @@ MaxCond         equ 16
 CondParent      ds MaxCond      ;активность родительского блока
 CondSeen        ds MaxCond      ;истинная ветка текущего IF уже была
 CondAct         ds MaxCond      ;активность текущего уровня
+;DEVICE-режим (Stage 5 — banked output). По умолчанию DeviceMode=0
+;и весь backend работает в линейном режиме (один OutFileID-блок,
+;поведение байт-в-байт с предыдущими версиями). Включается директивой
+;DEVICE SPRINTER[,N]; выключается DEVICE NONE.
+DeviceMode      db 0            ;0=linear (default), 1=SPRINTER banked
+DeviceMaxPages  db 0            ;N из DEVICE SPRINTER,N (1..MaxDevPages)
+DevCurSlot      db 0            ;текущий слот, выбранный директивой SLOT
+DevSlotPage     ds 4            ;виртуальная страница, привязанная к слоту
+                                ;(#FF — слот не назначен)
+MaxDevPages     equ 128         ;максимум поддерживаемых виртуальных страниц
+                                ;(2 МБ банкированного output'а)
+DevPageDSSId    ds MaxDevPages  ;DSS block ID на каждую вирт.страницу
+                                ;(0 — страница ещё не аллоцирована)
 
                 include "overlay.asm"
 CoreEnd

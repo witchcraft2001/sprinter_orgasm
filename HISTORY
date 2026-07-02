@@ -1,6 +1,14 @@
   OrgAsm v0.30.1
  ~~~~~~~~~~~~~~~~
 
+Добавлено:
+
+ - Sprinter-режим DEVICE с директивами DEVICE SPRINTER[,pages],
+   SLOT, PAGE и MMU для записи кода в виртуальные 16К-страницы
+ - SAVEDEV для сохранения диапазона из виртуальных страниц
+ - поддержка SAVEBIN, OUTPUT/OUTEND и INCBIN в DEVICE-режиме
+ - пример DEVICE для проверки banks, SAVEDEV и INCBIN
+
 Изменено:
 
  - новая runtime-раскладка: код компилятора работает из win0/win1,

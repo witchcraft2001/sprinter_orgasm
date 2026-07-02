@@ -995,7 +995,14 @@ _ds2		dec hl
 		ld b,0
 		ret
 ;SAVE/SAVEBIN "file",start,size
-_savebin	call SpecFile
+_savebin	ld c,a
+		ld a,(Pass)
+		inc a
+		jr z,SVBPass2Entry
+		ld a,c
+		jp SkipStr
+SVBPass2Entry	ld a,c
+		call SpecFile
 		cp #2C
 		jp nz,SkipStrC
 		ld a,(hl)
@@ -1022,21 +1029,113 @@ _savebin	call SpecFile
 		jr z,SVB1
 		cp ";"
 		jp nz,SkipStrC
-SVB1		ld c,a
-		ld a,(Pass)
-		inc a
-		jr nz,SVB5
-		ld a,(SaveReqCount)
-		cp MaxSaveReq
-		jr c,SVB2
-		ld a,c
+SVB1		ld (CondDelim),a
+		ld a,(DeviceMode)
+		or a
+		jr z,SVBLinear
+		ld a,SaveReqTypeDevMap
+		ld e,0
+		jr SVBStore
+SVBLinear	xor a
+		ld e,a
+SVBStore	call StoreSaveReq
+		or a
+		jr z,SVB5
+		ld a,(CondDelim)
 		ld b,SyntaxEr
 		jp SkipStrC
-SVB2		inc a
+SVB5		ld a,(CondDelim)
+		ld b,0
+		ret
+;SAVEDEV "file",page,offset,size
+_savedev	ld c,a
+		ld a,(Pass)
+		inc a
+		jr z,SVDPass2Entry
+		ld a,c
+		jp SkipStr
+SVDPass2Entry	ld a,c
+		call SpecFile
+		cp #2C
+		jp nz,SkipStrC
+		ld a,(hl)
+		inc hl
+		call GetVar2
+		ld (CondDelim),a
+		ld a,e
+		ld (SaveReqPageTmp),a
+		ld a,(CondDelim)
+		cp #20
+		call z,SkipSpace
+		cp #09
+		call z,SkipSpace
+		cp #2C
+		jp nz,SkipStrC
+		ld a,(hl)
+		inc hl
+		call GetVar
+		ld (SaveStartTmp),de
+		cp #20
+		call z,SkipSpace
+		cp #09
+		call z,SkipSpace
+		cp #2C
+		jp nz,SkipStrC
+		ld a,(hl)
+		inc hl
+		call GetVar
+		ld (SaveLenTmp),de
+		cp #20
+		call z,SkipSpace
+		cp #09
+		call z,SkipSpace
+		cp #0D
+		jr z,SVD1
+		cp ":"
+		jr z,SVD1
+		cp ";"
+		jp nz,SkipStrC
+SVD1		ld (CondDelim),a
+		ld a,(SaveReqPageTmp)
+		ld e,a
+		ld a,SaveReqTypeDevPage
+		call StoreSaveReq
+		or a
+		jr z,SVD2
+		ld a,(CondDelim)
+		ld b,SyntaxEr
+		jp SkipStrC
+SVD2		ld a,(CondDelim)
+		ld b,0
+		ret
+StoreSaveReq	ld (SaveReqTypeTmp),a
+		ld a,e
+		ld (SaveReqPageTmp),a
+		ld a,(Pass)
+		inc a
+		jr z,SSRPass2
+		xor a
+		ret
+SSRPass2
+		ld a,(SaveReqCount)
+		cp MaxSaveReq
+		jr nc,SSRFull
+		inc a
 		ld (SaveReqCount),a
 		push hl
 		ld hl,(SaveReqPtr)
 		push hl
+		call WriteSaveReqAtHL
+		pop hl
+		ld de,SaveReqSize
+		add hl,de
+		ld (SaveReqPtr),hl
+		pop hl
+		xor a
+		ret
+SSRFull	ld a,#ff
+		ret
+WriteSaveReqAtHL
 		ld de,(SaveStartTmp)
 		ld (hl),e
 		inc hl
@@ -1047,27 +1146,42 @@ SVB2		inc a
 		inc hl
 		ld (hl),d
 		inc hl
-		ld de,DataBuf
+		ld a,(SaveReqTypeTmp)
+		ld (hl),a
+		inc hl
+		ld a,(SaveReqPageTmp)
+		ld (hl),a
+		inc hl
+		ld a,(SaveReqTypeTmp)
+		cp SaveReqTypeDevMap
+		jr z,WSRSlots
+		xor a
+		ld b,4
+WSRZero	ld (hl),a
+		inc hl
+		djnz WSRZero
+		jr WSRName
+WSRSlots	ld de,DevSlotPage
+		ld b,4
+WSRSlot1	ld a,(de)
+		ld (hl),a
+		inc hl
+		inc de
+		djnz WSRSlot1
+WSRName	ld de,DataBuf
 		ld b,SaveReqNameLen
-SVB3		ld a,(de)
+WSRName1	ld a,(de)
 		ld (hl),a
 		inc hl
 		inc de
 		or a
-		jr z,SVB4
-		djnz SVB3
+		ret z
+		djnz WSRName1
 		dec hl
 		xor a
 		ld (hl),a
-SVB4		pop hl
-		ld de,SaveReqSize
-		add hl,de
-		ld (SaveReqPtr),hl
-		pop hl
-SVB5		ld a,c
-		ld b,0
 		ret
-;OUTPUT "file" / OUTEND
+	;OUTPUT "file" / OUTEND
 _output		ld de,DataBuf
 		call OutputSpec
 		ld (CondDelim),a
@@ -1091,29 +1205,24 @@ _output		ld de,DataBuf
 		jp SkipStrC
 OUT1		ld hl,(SaveReqPtr)
 		ld (OutputReqPtr),hl
-		ld de,(OutputStart)
-		ld (hl),e
-		inc hl
-		ld (hl),d
-		inc hl
+		ld de,2
+		add hl,de
 		ld (OutputReqLenPtr),hl
-		xor a
-		ld (hl),a
-		inc hl
-		ld (hl),a
-		inc hl
-		ld de,DataBuf
-		ld b,SaveReqNameLen
-OUT2		ld a,(de)
-		ld (hl),a
-		inc hl
-		inc de
+		ld de,(OutputStart)
+		ld (SaveStartTmp),de
+		ld de,0
+		ld (SaveLenTmp),de
+		ld a,(DeviceMode)
 		or a
-		jr z,OUT3
-		djnz OUT2
-		dec hl
+		jr z,OUTLinear
+		ld a,SaveReqTypeDevMap
+		jr OUTType
+OUTLinear	xor a
+OUTType		ld (SaveReqTypeTmp),a
 		xor a
-		ld (hl),a
+		ld (SaveReqPageTmp),a
+		ld hl,(SaveReqPtr)
+		call WriteSaveReqAtHL
 OUT3
 OUT4		pop hl
 		ld a,(CondDelim)
@@ -1335,6 +1444,9 @@ IB4		push bc
 		or b
 		jp z,IB14
 IB7		inc bc
+		ld a,(DeviceMode)
+		or a
+		jp nz,IBDev
 		ld hl,(PCAddres)
 		add hl,de
 		ld (PCAddres),hl
@@ -1416,5 +1528,287 @@ IB14		ld a,(OpenFile)
 		ld a,#0D
 		ret
 
+IBDev		ld (IncBinLoopTmp),bc
+		ld (IncBinRemainTmp),de
+		ld a,(Pass)
+		or a
+		jr nz,IBDevPass2
+		ld hl,(PCAddres)
+		add hl,de
+		ld (PCAddres),hl
+		jp IB14
+
+IBDevPass2	ld hl,(IncBinRemainTmp)
+		call IBDevWriteLen
+IBDevNext	ld hl,(IncBinLoopTmp)
+		dec hl
+		ld (IncBinLoopTmp),hl
+		ld a,h
+		or l
+		jp z,IB14
+		ld hl,0
+		call IBDevWriteLen
+		jr IBDevNext
+
+;Write one INCBIN segment. HL=length, 0 means 64K as in DSS Read.
+IBDevWriteLen	ld a,h
+		or l
+		jr nz,IBDevWL1
+		ld b,1
+		call IBDevReadChunk
+		ld hl,#ffff
+IBDevWL1	ld (IncBinRemainTmp),hl
+IBDevWL2	ld hl,(IncBinRemainTmp)
+		ld a,h
+		or l
+		ret z
+		ld b,#ff
+		ld a,h
+		or a
+		jr nz,IBDevWL3
+		ld a,l
+		cp #ff
+		jr nc,IBDevWL3
+		ld b,a
+IBDevWL3	call IBDevReadChunk
+		ld hl,(IncBinRemainTmp)
+		ld de,(SaveChunkTmp)
+		or a
+		sbc hl,de
+		jr IBDevWL1
+
+IBDevReadChunk	ld a,b
+		or a
+		ret z
+		ld e,a
+		ld d,0
+		ld (SaveChunkTmp),de
+		ld hl,DataBuf
+		ld a,(OpenFile)
+		ld c,Read_
+		rst #10
+		jp c,IBErrorDSS
+		ld de,(SaveChunkTmp)
+		ld b,e			;B = длина блока
+		ld de,DataBuf		;DE = источник (прочитанный блок)
+		ld hl,(PCAddres)	;HL = адрес записи (слот берётся из старших бит)
+		call DevWriteBlock
+		ld hl,(PCAddres)
+		ld de,(SaveChunkTmp)
+		add hl,de
+		ld (PCAddres),hl
+		ret
+
 IBErrorDSS	call RestoreCurPath
 		jp ErrorDSS
+;
+;----- DEVICE / SLOT / MMU / PAGE -------------------------------------
+;DEVICE SPRINTER[,N] — переключает emit-backend в banked-режим.
+;DEVICE NONE — возвращает линейный режим (поведение по умолчанию).
+;Без DEVICE-директивы поведение совпадает с предыдущими версиями.
+;
+;SLOT n      — выбирает текущий слот для последующих PAGE (0..3 либо
+;              Z80-адрес, slot = (addr>>14)).
+;MMU s,p[,a] — назначает виртуальную страницу p слоту s, опционально
+;              ставит ORG в a.
+;PAGE n      — назначает страницу n текущему слоту (после SLOT).
+;
+;DEVICE [name][,N]
+_device		call SkipSpace
+		call CapsLetter
+		cp "S"			;SPRINTER ?
+		jp z,_devSprinter
+		cp "N"			;NONE / NOSLOT64K ?
+		jp z,_devN
+		cp "Z"			;ZXSPECTRUM... ?
+		jp z,_devZX
+		cp "A"			;AMSTRADCPC... ?
+		jp z,_devAmstrad
+		ld b,SyntaxEr
+		jp SkipStrC
+_devSprinter
+		ld de,_devNameSprinter
+		call _devMatchText
+		jp nc,_devSyntax
+		cp ","
+		jr nz,_devSprNoN
+		ld a,(hl)
+		inc hl
+		call GetVar2		;DE = N
+		ld (CondDelim),a
+		ld a,d
+		or a
+		jr nz,_devSprDflt	;>255 → default
+		ld a,e
+		or a
+		jr z,_devSprDflt	;0 → default
+		cp MaxDevPages+1
+		jr nc,_devSprDflt
+		ld (DeviceMaxPages),a
+		jr _devSprApply
+_devSprNoN	ld (CondDelim),a
+		jr _devSprDflt0
+_devSprDflt
+_devSprDflt0	ld a,MaxDevPages
+		ld (DeviceMaxPages),a
+_devSprApply	ld a,1
+		ld (DeviceMode),a
+		ld a,(CondDelim)
+		ld b,0
+		ret
+_devN		push hl
+		ld de,_devNameNone
+		call _devMatchText
+		jr nc,_devNNoNone
+		pop bc
+		jr _devCompatDevice
+_devNNoNone	pop hl
+		ld de,_devNameNoSlot64K
+		call _devMatchText
+		jr c,_devCompatDevice
+		jr _devSyntax
+_devZX		ld de,_devNameZXSpectrum
+		call _devMatchText
+		jr nc,_devSyntax
+		dec hl
+		call _devSkipName	;48/128/.../NEXT
+		jr _devCompatDevice
+_devAmstrad	ld de,_devNameAmstradCPC
+		call _devMatchText
+		jr nc,_devSyntax
+		dec hl
+		call _devSkipName	;464/6128/PLUS
+		jr _devCompatDevice
+_devCompatDevice
+		ld (CondDelim),a
+		cp ","
+		jr nz,_devCompatApply
+		ld a,(hl)
+		inc hl
+		call GetVar2		;sjasmplus RAMTOP/параметр — принимаем, игнорируем
+		ld (CondDelim),a
+_devCompatApply
+		xor a
+		ld (DeviceMode),a
+		ld (DeviceMaxPages),a
+		ld a,(CondDelim)
+		ld b,0
+		ret
+_devSyntax	ld b,SyntaxEr
+		jp SkipStrC
+;Пропуск идентификатора (буквы/цифры/_) до первого разделителя.
+_devSkipName	ld a,(hl)
+		inc hl
+		cp "_"
+		jr z,_devSkipName
+		cp "0"
+		jr c,_devSkipNameEnd
+		cp "9"+1
+		jr c,_devSkipName
+		call CapsLetter
+		cp "A"
+		jr c,_devSkipNameEnd
+		cp "Z"+1
+		jr c,_devSkipName
+_devSkipNameEnd dec hl
+		ld a,(hl)
+		inc hl
+		ret
+;Сравнение остатка имени DEVICE с ASCIIZ-шаблоном.
+;Вход: HL — исходник после первого символа, DE — шаблон без первого символа.
+;Выход: C=1 если совпало, A/HL указывают на первый символ после шаблона.
+_devMatchText	ld a,(de)
+		or a
+		jr z,_devMatchOk
+		ld c,a
+		ld a,(hl)
+		inc hl
+		call CapsLetter
+		cp c
+		jr nz,_devMatchNo
+		inc de
+		jr _devMatchText
+_devMatchNo	or a
+		ret
+_devMatchOk	ld a,(hl)
+		inc hl
+		scf
+		ret
+_devNameSprinter db "PRINTER",0
+_devNameNone    db "ONE",0
+_devNameNoSlot64K db "OSLOT64K",0
+_devNameZXSpectrum db "XSPECTRUM",0
+_devNameAmstradCPC db "MSTRADCPC",0
+;
+;SLOT expr — слот 0..3 либо Z80-адрес. Если значение < 4, это индекс
+;слота. Если значение >= 4, трактуется как Z80-адрес и слот
+;вычисляется как (addr>>14).
+_slot		call GetVar2		;DE = value, A = terminator
+		ld (CondDelim),a
+		ld a,d
+		or a
+		jr nz,_slotFromAddr	;d!=0 → точно адрес
+		ld a,e
+		cp 4
+		jr c,_slotStore		;0..3 — индекс
+_slotFromAddr	ld a,d
+		rlca
+		rlca
+		and 3
+_slotStore	ld (DevCurSlot),a
+		ld a,(CondDelim)
+		ld b,0
+		ret
+;
+;MMU slot, page[, address] — назначает страницу слоту, опц. ставит ORG.
+_mmu		call GetVar2		;DE = slot, A = terminator
+		cp #20
+		call z,SkipSpace
+		cp #09
+		call z,SkipSpace
+		ld (CondDelim),a
+		cp ","
+		jp nz,_devSyntax
+		ld a,e
+		and 3
+		ld (DevCurSlot),a
+		ld a,(hl)
+		inc hl
+		call GetVar2		;DE = page
+		ld (CondDelim),a
+		push hl
+		ld a,(DevCurSlot)
+		ld c,a
+		ld b,0
+		ld hl,DevSlotPage
+		add hl,bc
+		ld a,e
+		ld (hl),a
+		pop hl
+		ld a,(CondDelim)
+		cp ","
+		jr nz,_mmuDone
+		ld a,(hl)
+		inc hl
+		call GetVar2		;DE = address
+		ld (CondDelim),a
+		ld (PCAddres),de
+_mmuDone	ld a,(CondDelim)
+		ld b,0
+		ret
+;
+;PAGE expr — назначает страницу текущему слоту.
+_page		call GetVar2		;DE = page
+		ld (CondDelim),a
+		push hl
+		ld a,(DevCurSlot)
+		ld c,a
+		ld b,0
+		ld hl,DevSlotPage
+		add hl,bc
+		ld a,e
+		ld (hl),a
+		pop hl
+		ld a,(CondDelim)
+		ld b,0
+		ret

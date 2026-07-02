@@ -125,6 +125,8 @@ OverlayFrMem2   ld c,(hl)
                 pop hl
 OverlayFrMem1   djnz OverlayFrMem2
 
+                call DevFreePages
+
                 ld hl,(ErrorPass)
                 ld a,h
                 or l
@@ -351,6 +353,19 @@ OvSDF0          ld hl,(SaveReqCur)
                 ld d,(hl)
                 inc hl
                 ld (SaveLenTmp),de
+                ld a,(hl)
+                inc hl
+                ld (SaveReqTypeTmp),a
+                ld a,(hl)
+                inc hl
+                ld (SaveReqPageTmp),a
+                ld de,SaveReqSlotsTmp
+                ld b,4
+OvSDFSlots      ld a,(hl)
+                ld (de),a
+                inc hl
+                inc de
+                djnz OvSDFSlots
                 push hl
                 ld de,OverlaySaving
                 call PrintOverlayString
@@ -358,12 +373,156 @@ OvSDF0          ld hl,(SaveReqCur)
                 push hl
                 call PrString
                 pop hl
-                call OvSaveRangeFile
+                ld a,(SaveReqTypeTmp)
+                or a
+                call z,OvSaveRangeFile
+                ld a,(SaveReqTypeTmp)
+                cp SaveReqTypeDevMap
+                call z,OvSaveDeviceMapFile
+                ld a,(SaveReqTypeTmp)
+                cp SaveReqTypeDevPage
+                call z,OvSaveDevicePageFile
                 ld hl,(SaveReqCur)
                 ld de,SaveReqSize
                 add hl,de
                 ld (SaveReqCur),hl
                 jr OvSDF0
+
+OvSaveDeviceCreate
+                push hl
+                call OvSaveCurPath
+                pop hl
+                call OvPrepareSaveSpec
+                jp c,Error
+                ld hl,(SaveNamePtr)
+                push hl
+                ld c,Delete
+                rst #10
+                pop hl
+                ld a,00100000b
+                ld c,Create
+                rst #10
+                jp c,OvSaveRangeError
+                ld (OpenFile),a
+                ret
+
+OvSaveDeviceClose
+                ld a,(OpenFile)
+                ld c,Close
+                rst #10
+                jp c,OvSaveRangeError
+                xor a
+                ld (OpenFile),a
+                jp OvRestoreCurPath
+
+OvSaveDeviceMapFile
+                call OvSaveDeviceCreate
+OvSDM1          ld hl,(SaveLenTmp)
+                ld a,h
+                or l
+                jp z,OvSaveDeviceClose
+                call CheckUserAbort
+                ld hl,(SaveStartTmp)
+                ld a,h
+                rlca
+                rlca
+                and 3
+                ld c,a
+                ld b,0
+                ld hl,SaveReqSlotsTmp
+                add hl,bc
+                ld a,(hl)
+                cp #ff
+                jr nz,OvSDM2
+                ld a,c
+OvSDM2          ld (SaveReqPageTmp),a
+                ld hl,(SaveStartTmp)
+                ld a,h
+                and #3f
+                or #c0
+                ld h,a
+                ld (SaveOff),hl
+                call OvDeviceChunk
+                ld a,(SaveReqPageTmp)
+                call DevMapPageWrite
+                ld hl,(SaveOff)
+                call OvWriteSaveChunk
+                call OvAdvanceDeviceMap
+                jr OvSDM1
+
+OvSaveDevicePageFile
+                call OvSaveDeviceCreate
+OvSDP1          ld hl,(SaveLenTmp)
+                ld a,h
+                or l
+                jp z,OvSaveDeviceClose
+                call CheckUserAbort
+                ld hl,(SaveStartTmp)
+                ld a,h
+                and #3f
+                or #c0
+                ld h,a
+                ld (SaveOff),hl
+                call OvDeviceChunk
+                ld a,(SaveReqPageTmp)
+                call DevMapPageWrite
+                ld hl,(SaveOff)
+                call OvWriteSaveChunk
+                call OvAdvanceDevicePage
+                jr OvSDP1
+
+OvDeviceChunk   ld hl,0
+                ld de,(SaveOff)
+                or a
+                sbc hl,de
+                ld de,(SaveLenTmp)
+                push hl
+                or a
+                sbc hl,de
+                pop hl
+                jr c,OvDC1
+                jr OvDC2
+OvDC1           ex de,hl
+OvDC2           ld (SaveChunkTmp),de
+                ret
+
+OvWriteSaveChunk
+                ld de,(SaveChunkTmp)
+                ld a,(OpenFile)
+                ld c,Write
+                rst #10
+                jp c,OvSaveRangeError
+                ret
+
+OvAdvanceDeviceMap
+                ld hl,(SaveLenTmp)
+                ld de,(SaveChunkTmp)
+                or a
+                sbc hl,de
+                ld (SaveLenTmp),hl
+                ld hl,(SaveStartTmp)
+                ld de,(SaveChunkTmp)
+                add hl,de
+                ld (SaveStartTmp),hl
+                ret
+
+OvAdvanceDevicePage
+                ld hl,(SaveLenTmp)
+                ld de,(SaveChunkTmp)
+                or a
+                sbc hl,de
+                ld (SaveLenTmp),hl
+                ld hl,(SaveStartTmp)
+                ld de,(SaveChunkTmp)
+                add hl,de
+                bit 6,h
+                jr z,OvADP1
+                res 6,h
+                ld a,(SaveReqPageTmp)
+                inc a
+                ld (SaveReqPageTmp),a
+OvADP1          ld (SaveStartTmp),hl
+                ret
 
 OvSaveRangeFile push hl
                 call OvSaveCurPath

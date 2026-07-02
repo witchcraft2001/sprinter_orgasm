@@ -94,24 +94,26 @@ This file tracks the staged work needed to add practical sjasmplus source compat
 
 ## Stage 5: Banked Project Output
 
-- [ ] Introduce an output backend boundary so instruction/data emission goes through shared `EmitByte`/`EmitBlock` routines instead of directly assuming one linear output buffer.
-- [ ] Keep the existing linear output backend for current single-buffer builds.
-- [ ] Add a virtual device memory backend with 16K pages suitable for Sprinter-style banked projects.
-- [ ] Add minimal page mapping directives:
+- [x] Introduce an output backend boundary so instruction/data emission goes through shared `EmitByte`/`EmitBlock` routines instead of directly assuming one linear output buffer. (`ObjCopy` is the shared instruction/data path; `_incbin` has a dedicated device branch.)
+- [x] Keep the existing linear output backend for current single-buffer builds.
+- [x] Add a virtual device memory backend with 16K pages suitable for Sprinter-style banked projects.
+- [x] Add minimal page mapping directives:
   - `DEVICE SPRINTER[,pages]`
   - `SLOT n|address`
   - `PAGE n`
   - `MMU slot,page[,address]`
-- [ ] Make `ORG` in device mode write to the currently mapped virtual page while preserving the visible Z80 address.
+- [x] Make `ORG` in device mode write to the currently mapped virtual page while preserving the visible Z80 address.
 - [ ] Extend regular label metadata with page number, keeping `EQU` labels as pure expression values unless an explicit page is provided.
 - [ ] Add page-aware expression helpers compatible with sjasmplus where practical:
   - `$$` for current page
   - `$$label` or `PAGEOF(label)` for a label page
-- [ ] Add `SAVEDEV "file", page, offset, size` for saving virtual memory across page boundaries.
-- [ ] Ensure `SAVEBIN` in device mode saves from the currently mapped virtual memory, matching sjasmplus-style usage.
-- [ ] Add regression examples that assemble one source into multiple 16K page `.bin` files.
-- [ ] Add an ASM example that verifies banked output, page mapping, and multi-file binary saving.
-- [ ] Document the banked memory model, page mapping, page-aware labels, and output directives in `docs/` in Russian and English.
+- [x] Add `SAVEDEV "file", page, offset, size` for saving virtual memory across page boundaries.
+- [x] Ensure `SAVEBIN` in device mode saves from the currently mapped virtual memory, matching sjasmplus-style usage.
+- [x] Ensure `OUTPUT`/`OUTEND` in device mode saves through the slot mapping active at `OUTPUT`.
+- [x] Ensure `INCBIN` in device mode writes through the virtual memory backend.
+- [x] Add regression examples that assemble one source into multiple 16K page `.bin` files.
+- [x] Add an ASM example that verifies banked output, page mapping, and multi-file binary saving.
+- [x] Document the implemented banked memory model, page mapping, and output directives in `docs/` in Russian and English.
 
 ## Stage 6: Symbol Export and Multi-Stage Builds
 

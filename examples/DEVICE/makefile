@@ -1,0 +1,30 @@
+ASM = ..\..\ORGASM.EXE
+SRC = MAIN.ASM
+OUT0 = PAGE0.BIN
+OUT1 = PAGE1.BIN
+OUT2 = PAGE2.BIN
+OUT3 = PAGE3.BIN
+DELTOOL = MKDEL.EXE
+
+.PHONY: all clean
+
+all: $(OUT0) $(OUT1) $(OUT2) $(OUT3)
+
+$(OUT0): $(SRC)
+	$(ASM) $(SRC) /N /L=DEVICE.ERR
+
+$(OUT1): $(SRC)
+	$(ASM) $(SRC) /N /L=DEVICE.ERR
+
+$(OUT2): $(SRC)
+	$(ASM) $(SRC) /N /L=DEVICE.ERR
+
+$(OUT3): $(SRC)
+	$(ASM) $(SRC) /N /L=DEVICE.ERR
+
+clean:
+	-$(DELTOOL) $(OUT0)
+	-$(DELTOOL) $(OUT1)
+	-$(DELTOOL) $(OUT2)
+	-$(DELTOOL) $(OUT3)
+	-$(DELTOOL) DEVICE.ERR

@@ -41,8 +41,8 @@ DSS errors stop output generation. Fatal DSS errors are printed as DSS text
 messages such as `Invalid filename` or `No free memory`.
 
 The /N option disables the implicit command-line output file. Use it for
-sources where all output files are produced by SAVE, SAVEBIN, or OUTPUT
-directives.
+sources where all output files are produced by SAVE, SAVEBIN, SAVEDEV, or
+OUTPUT directives.
 
 
 	Line format.
@@ -65,10 +65,16 @@ XH, XL, YH, YL or HX, LX, HY, LY - available
 
 ORG, PHASE (DISP), DEPHASE (ENT), EQU, DEFB (DB, BYTE),
 DEFW (DW, WORD), DEFD (DD, DWORD),
-DEFS (DS, BLOCK), INCLUDE, INCBIN, SAVE, SAVEBIN, OUTPUT, OUTEND.
+DEFS (DS, BLOCK), INCLUDE, INCBIN, SAVE, SAVEBIN, SAVEDEV,
+OUTPUT, OUTEND.
 DEFINE, IF, IFN, IFDEF, IFNDEF, ELSEIF, ELSE, ENDIF.
-UNDEFINE. DUP, EDUP. DISPLAY, WARNING, ERROR, ASSERT.
+UNDEFINE. DUP, EDUP. DEVICE, SLOT, PAGE, MMU.
+DISPLAY, WARNING, ERROR, ASSERT.
 Conditional directives can be chained with ":".
+
+DEVICE SPRINTER[,pages] enables Sprinter banked output with virtual 16K
+pages. SLOT/PAGE/MMU manage the slot map, and SAVEDEV saves virtual pages
+directly. See docs/en/manual.md for details.
 
 About ORG:
 A program will be compiled from 8100h without ORG directive.

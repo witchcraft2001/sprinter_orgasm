@@ -20,7 +20,7 @@ Options:
 - `/C` or `-C` - make letter case significant in label names.
 - `/L`, `/L:name.err`, `/L=name.err` - create an error log only when errors are detected.
 - `/M` - create a symbol table.
-- `/N` - do not create the implicit output file; output is produced only by `SAVE`/`SAVEBIN` and explicitly requested service files.
+- `/N` - do not create the implicit output file; output is produced only by `SAVE`/`SAVEBIN`/`SAVEDEV`/`OUTPUT` and explicitly requested service files.
 - `/S` - clear the screen before running.
 - `-DNAME[=value]` or `/DNAME[=value]` - pre-define a symbol on the command line. `-DNAME` defines `NAME` with value `1`. `-DNAME=value` evaluates `value` through the calc and assigns the result; expressions, hex (`-DBAR=#ABCD`), decimal (`-DBAR=42`), and char literals all work. Defines are installed before pass 1, so `IFDEF`, `IFNDEF`, `IF`, and any expression sees them like a source-level `DEFINE`. Source-level `DEFINE`/`UNDEFINE` is still free to override or remove them. Repeating the same name on the command line (`-DFOO -DFOO`) is a fatal error. Use this to assemble the same source under different configurations without per-config wrapper files (for example, the self-build scripts use `-DORGASM_SELF_BUILD` against `orgasm.asm` and `orgload.asm`).
 
@@ -208,6 +208,23 @@ Part:           incbin "data.bin",16,32
 
 Inserts a whole binary file or a range selected by offset and length. The file name can include a directory, for example `"OUT\CORE.BIN"`; OrgAsm temporarily changes into that directory, opens the file by its short name, and then restores the original DSS directory.
 
+In `DEVICE SPRINTER` mode, the inserted bytes are written to the current virtual page through the active slot map, just like regular generated object bytes.
+
+### DEVICE / SLOT / PAGE / MMU
+
+```asm
+                device sprinter,8
+                mmu 0,0,#0000
+                mmu 1,1,#4000
+                slot #8000
+                page 2
+                device none
+```
+
+`DEVICE SPRINTER[,pages]` enables the Sprinter banked backend: the visible assembly address remains a Z80 address, but generated object bytes are written to virtual 16K pages through the four slots #0000, #4000, #8000, and #C000. `pages` sets the maximum number of virtual pages; without it, OrgAsm uses its built-in maximum. `DEVICE NONE` returns to the normal linear backend. `ZXSPECTRUM*`, `NOSLOT64K`, and `AMSTRADCPC*` names are accepted as compatible linear modes.
+
+`SLOT n|address` selects the current slot for later `PAGE` directives: pass either a slot index 0..3 or any address inside the required 16K slot. `PAGE n` maps a virtual page to the current slot. `MMU slot,page[,address]` maps a page to a slot and, when the third argument is present, also sets the current assembly address. If bytes are written to an unmapped slot, OrgAsm uses the page with the same number as the slot.
+
 ### SAVE / SAVEBIN
 
 ```asm
@@ -219,6 +236,16 @@ End:
 ```
 
 Saves a range of compiled code to a binary file after the second pass succeeds. The file name can include a directory, for example `"OUT\CODE.BIN"`; when that directory part is present but does not exist yet, OrgAsm tries to create it, temporarily changes into it, and creates the file by its short name. An existing file with the same name is deleted before writing so an older, longer tail cannot remain after a shorter rebuild. After each deferred write, OrgAsm restores the current DSS directory, so multiple relative paths are resolved from the same source build directory. Writes are deferred until the end of compilation, so failed builds do not create partial files. The range is resolved through the map of actually generated `ORG` segments, so separate code blocks can be saved by their logical addresses without filling gaps with zeroes. If the requested length extends past the resolved generated segment, only the available part of the range is saved. Use `/N` when the source should produce files only through explicit `SAVE`/`SAVEBIN` directives.
+
+In `DEVICE SPRINTER` mode, `SAVEBIN` saves virtual memory through the slot map active at the directive point. This saves a Z80 address range as the program sees it under the current `MMU`/`SLOT`/`PAGE` mapping.
+
+### SAVEDEV
+
+```asm
+                savedev "PAGE1.BIN",1,0,#4000
+```
+
+`SAVEDEV "file",page,offset,size` saves a range from Sprinter virtual pages directly: `page` is the starting virtual page, `offset` is the 0..#3FFF offset inside it, and `size` is the length. When the range crosses a 16K boundary, saving continues from the next virtual page.
 
 ### OUTPUT / OUTEND
 
@@ -232,7 +259,9 @@ Start:          byte #3e,#2a
 
 `OUTPUT` starts a deferred output range at the current assembly address, and `OUTEND` closes it at the current address. The file name must be quoted. Nested `OUTPUT` ranges are not supported.
 
-One build can use up to 8 deferred output files through `SAVE`, `SAVEBIN`, and `OUTPUT`; the output file name in the directive is limited to 63 characters.
+In `DEVICE SPRINTER` mode, `OUTPUT` uses the slot map active at `OUTPUT` and saves the range like `SAVEBIN`.
+
+One build can use up to 8 deferred output files through `SAVE`, `SAVEBIN`, `SAVEDEV`, and `OUTPUT`; the output file name in the directive is limited to 63 characters.
 
 ### Diagnostics
 
@@ -296,6 +325,7 @@ Examples are stored in `examples/`:
 - `DIAG` - diagnostic `DISPLAY`, `WARNING`, and `ASSERT`;
 - `RELJMP` - relative `JR`/`DJNZ` branches and regular expressions through `$+N`, `$-N`, labels, and `label+offset`;
 - `TASM` - TASM-compatible `DISP`/`ENT`, `DD`/`DEFD`/`DWORD`, `DUP`/`EDUP`, `OUTPUT`/`OUTEND`, and grouped binary numbers;
+- `DEVICE` - Sprinter `DEVICE`/`MMU`/`SLOT`/`PAGE`, `SAVEDEV`, and banked `INCBIN`;
 - `ERRORS` - intentionally invalid example for checking `/L` and active `ERROR`.
 
 Each example directory contains a Sprinter make `makefile` and a `build.bat` file for users without make.

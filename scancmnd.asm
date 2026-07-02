@@ -211,6 +211,9 @@ ObjCopy
 		ret z
 ;		 jr z,SC13
 		ld hl,(PCAddres)
+		ld a,(DeviceMode)
+		or a
+		jp nz,DevObjCopy
 		ld a,(Pass)	;номер прохода
 		or a
 		jr z,OC2
@@ -385,6 +388,8 @@ TabCmnd		db 7,"ADC",#80
 		dw _dw
 		db 11,"DEPHASE",#81
 		dw _dephase
+		db 10,"DEVICE",#81
+		dw _device
 		db 6,"DI",1
 		db #f3,#00
 		db 8,"DISP",#81
@@ -467,6 +472,8 @@ TabCmnd		db 7,"ADC",#80
 		db #ed,#a0
 		db 8,"LDIR",2
 		db #ed,#b0
+		db 7,"MMU",#81
+		dw _mmu
 		db 7,"NEG",2
 		db #ed,#44
 		db 7,"NOP",1
@@ -489,6 +496,8 @@ TabCmnd		db 7,"ADC",#80
 		db #ed,#a3
 		db 10,"OUTPUT",#81
 		dw _output
+		db 8,"PAGE",#81
+		dw _page
 		db 9,"PHASE",#81
 		dw _phase
 		db 7,"POP",#80
@@ -529,6 +538,8 @@ TabCmnd		db 7,"ADC",#80
 		dw _savebin
 		db 11,"SAVEBIN",#81
 		dw _savebin
+		db 11,"SAVEDEV",#81
+		dw _savedev
 		db 7,"SBC",#80
 		dw _sbc
 		db 7,"SCF",1
@@ -541,6 +552,8 @@ TabCmnd		db 7,"ADC",#80
 		dw _sll
 		db 7,"SLL",#80
 		dw _sll
+		db 8,"SLOT",#81
+		dw _slot
 		db 7,"SRA",#80
 		dw _sra
 		db 7,"SRL",#80
