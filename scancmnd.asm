@@ -10,15 +10,17 @@
 ;
 ScanCmnd	ld b,10		;max длина мнемоники + 1
 		ld de,CmndBuf	;рабочий буфер
+		call Letter	;первый символ обязан быть буквой
+		jr nc,SC10
 SC6		dec b
 		jr z,SC10
-		call Letter	;символ - буква?
+		call MacroIdChar ;буква/цифра/_ (для имён макросов)
 		jr c,SC2
 
 SC10		ld b,SyntaxEr	;"Синтаксическая ошибка"
 		jp SkipStrC	;выход в головную программу
 
-SC2		and #df		;перевод символа в CapsLock
+SC2		call CapsLetter	;в верхний регистр только буквы (цифры/_ как есть)
 		ld (de),a	;символ в буфер
 		ld a,(hl)	;следующий символ
 		inc hl
@@ -43,7 +45,7 @@ SC7		call CmndDetect ;определение кода мнемоники
 		exx
 		pop de		;адрес служебного байта
 		ld a,b		;послений символ в A для правильной обр.ошибок
-		jp m,SC10
+		jp m,MacroInvokeChk	;не мнемоника — может быть вызовом макроса
 		ld a,(de)	;служебный байт
 ;		 ld (MnemByte),a
 		inc de
@@ -416,6 +418,8 @@ TabCmnd		db 7,"ADC",#80
 		dw _elseif
 		db 9,"ENDIF",#81
 		dw _endif
+		db 8,"ENDM",#81
+		dw _endm
 		db 7,"ENT",#81
 		dw _dephase
 		db 9,"ENTRY",#81	; добавлено в v0.2X
@@ -472,6 +476,10 @@ TabCmnd		db 7,"ADC",#80
 		db #ed,#a0
 		db 8,"LDIR",2
 		db #ed,#b0
+		db 9,"LOCAL",#81
+		dw _local
+		db 9,"MACRO",#81
+		dw _macro
 		db 7,"MMU",#81
 		dw _mmu
 		db 7,"NEG",2

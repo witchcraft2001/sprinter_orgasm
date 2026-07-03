@@ -6,6 +6,9 @@
 ;
 ScanString	xor a		;инициализация переменной значения метки
 		ld (LabelVar+1),a
+		ld a,(MacroSkip)	;идёт пропуск тела MACRO?
+		or a
+		jp nz,MacroSkipLine
 		ld a,(CondActive)
 		or a
 		jp z,CondSkipLine
@@ -264,3 +267,73 @@ CondNextPart	cp ":"
 		ld a,c
 		jp z,CondSkipPart
 		jp SS3
+
+;Пропуск строки внутри тела MACRO (до соответствующего ENDM).
+;Тело не ассемблируется; учитываем только директивы MACRO (вложенность
+;+1) и ENDM (-1). Вход: HL - начало строки. Выход: HL - начало след.строки.
+MacroSkipLine	call SkipSpace		;A - 1-й непробельный символ, HL за ним
+		ld de,CmndBuf
+		ld b,8			;длина токена + запас
+MSKL1		call MacroIdChar	;C=1, если символ идентификатора
+		jr nc,MSKL2
+		call CapsLetter
+		ld (de),a
+		inc de
+		ld a,(hl)
+		inc hl
+		djnz MSKL1
+MSKL2		xor a
+		ld (de),a		;0-терминатор токена
+		ld de,MacroKwEndm
+		call MacroKwCmp
+		jr z,MSKLendm
+		ld de,MacroKwMacro
+		call MacroKwCmp
+		jr z,MSKLmacro
+		jp SkipStr		;прочая строка тела — пропустить
+MSKLmacro	ld a,(MacroSkip)	;вложенное MACRO — глубина +1
+		inc a
+		ld (MacroSkip),a
+		jp SkipStr
+MSKLendm	ld a,(MacroSkip)	;ENDM — глубина -1
+		dec a
+		ld (MacroSkip),a
+		jp SkipStr
+;A входит в идентификатор [0-9A-Za-z_]? C=1. A сохраняется.
+MacroIdChar	cp "_"
+		jr z,MICyes
+		cp "0"
+		jr c,MICno
+		cp "9"+1
+		jr c,MICyes
+		cp "A"
+		jr c,MICno
+		cp "Z"+1
+		jr c,MICyes
+		cp "a"
+		jr c,MICno
+		cp "z"+1
+		jr c,MICyes
+MICno		or a
+		ret
+MICyes		scf
+		ret
+;Сравнение ASCIIZ в CmndBuf с шаблоном DE. Z - равны. HL сохраняется.
+MacroKwCmp	push hl
+		ld hl,CmndBuf
+MKC1		ld a,(de)
+		cp (hl)
+		jr nz,MKCno
+		or a
+		jr z,MKCyes
+		inc hl
+		inc de
+		jr MKC1
+MKCno		pop hl
+		or 1			;NZ
+		ret
+MKCyes		pop hl
+		xor a			;Z
+		ret
+MacroKwMacro	db "MACRO",0
+MacroKwEndm	db "ENDM",0

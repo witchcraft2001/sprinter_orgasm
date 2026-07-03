@@ -126,7 +126,606 @@ _endif		call CondEndOnly
 		ld b,0
 		ret
 ;
-;DUP expr / EDUP
+;MACRO name [params] ... ENDM
+;1-й проход: захватываем имя и ССЫЛКУ на тело (страница/адрес/строка
+;первой строки тела в резидентном исходнике) в таблицу макросов, затем
+;пропускаем тело (MacroSkipLine) до ENDM. 2-й проход: только пропуск.
+;Параметры пока не сохраняются (подстановка — следующий этап).
+_macro		ld a,(Pass)
+		or a
+		jp nz,_macroSkip	;2-й проход — только пропуск тела
+		ld a,(MacroCount)
+		cp MaxMacro
+		jp nc,_macroFull
+		call SkipSpace		;A=1-й символ имени, HL=2-й
+		call ScanLabel1		;WordBuf=имя макроса, HL после имени
+		push hl			;сохранить позицию исходника
+		ld hl,MacroTbl		;адрес записи = MacroTbl + Count*RecSize
+		ld a,(MacroCount)
+		or a
+		jr z,_macRecOK
+		ld bc,MacroRecSize
+_macRecL	add hl,bc
+		dec a
+		jr nz,_macRecL
+_macRecOK	ld (MacroRecPtr),hl
+		ex de,hl		;DE = запись
+		ld hl,WordBuf		;копируем имя, приводя к верхнему регистру
+		ld b,MacroNameLen-1
+_macNmL		ld a,(hl)
+		or a
+		jr z,_macNmEnd
+		call CapsLetter
+		ld (de),a
+		inc de
+		inc hl
+		djnz _macNmL
+_macNmEnd	xor a
+		ld (de),a		;0-терминатор имени
+		pop hl			;HL = исходник (после имени)
+		;--- разобрать список параметров в поле params записи ---
+		push hl			;сохранить исходник
+		ld de,(MacroRecPtr)
+		ld hl,MacroNameLen
+		add hl,de		;-> поле params
+		ex de,hl		;DE -> params
+		pop hl			;HL = исходник
+		push hl			;сохранить для MacroSkipEol
+		call MacroParseParams	;HL исходник, DE params
+		pop hl			;HL = исходник (после имени)
+		call MacroSkipEol	;пропустить строку MACRO -> HL на теле
+		ld de,(MacroRecPtr)	;записать ссылку на тело
+		push hl			;body: адрес
+		ld hl,MacroBodyOff
+		add hl,de
+		ex de,hl		;DE -> bodyPage
+		ld a,(TextPage)
+		ld (de),a
+		inc de
+		pop hl			;body: адрес
+		ld a,l
+		ld (de),a
+		inc de
+		ld a,h
+		ld (de),a
+		inc de
+		push hl
+		ld hl,(NumString)	;номер строки MACRO (+1 добавит главный цикл)
+		ld a,l
+		ld (de),a
+		inc de
+		ld a,h
+		ld (de),a
+		pop hl			;HL = начало тела
+		ld a,(MacroCount)
+		inc a
+		ld (MacroCount),a
+		ld a,(MacroSkip)
+		inc a
+		ld (MacroSkip),a	;пропустить тело до ENDM
+		ld sp,(RetAddres)
+		ret			;в главный цикл, HL на теле
+_macroSkip	ld a,(MacroSkip)
+		inc a
+		ld (MacroSkip),a
+		jp SkipStr
+_macroFull	ld b,SyntaxEr		;слишком много макросов
+		jp SkipStrC
+;LOCAL name[,...] — принимается для совместимости (MASM). Механизм
+;локальности в OrgAsm — .-метки (уникальны на вызов), поэтому LOCAL
+;просто пропускается.
+_local		jp SkipStr
+;ENDM: во время расширения (MacroDepth>0) — возврат из макроса; иначе
+;это ENDM без MACRO — ошибка (в теле определения его ловит MacroSkipLine).
+_endm		ld a,(MacroDepth)
+		or a
+		jp nz,MacroReturn
+		ld b,SyntaxEr
+		jp SkipStrC
+;Вызов макроса: сюда попадаем, когда мнемоника не найдена в таблице
+;команд. Если имя в CmndBuf — макрос, «прыгаем» на его тело (как DUP),
+;сохранив адрес возврата; иначе обычная синтаксическая ошибка.
+MacroInvokeChk	push hl			;позиция исходника (после имени команды)
+		call MacroFind
+		pop hl
+		jp nc,SC10		;не макрос — синтаксическая ошибка
+		ld a,(MacroDepth)
+		cp MaxMacroDepth
+		jr nc,_macroDeep
+		ld de,(MacroArgTop)	;argOff вызова = текущий верх MacroArgBuf
+		ld (MacroArgOffTmp),de
+		call MacroParseArgs	;HL исходник -> аргументы в MacroArgBuf
+		call MacroSkipEol	;пропустить строку вызова -> HL на возврате
+		call MacroPushRet	;контекст: retPos + recPtr + argOff + seq
+		ld hl,(MacroExpandSeq)	;следующий номер расширения
+		inc hl
+		ld (MacroExpandSeq),hl
+		ld a,(MacroDepth)
+		inc a
+		ld (MacroDepth),a
+		ld a,(MacroBodyPage)	;цель перехода = тело макроса
+		ld (MacroJumpPage),a
+		ld hl,(MacroBodyAddr)
+		ld (MacroJumpAddr),hl
+		ld hl,(MacroBodyLine)
+		ld (MacroJumpLine),hl
+		ld a,1
+		ld (MacroJumpFlag),a
+		ld sp,(RetAddres)
+		ret
+_macroDeep	ld b,SyntaxEr		;слишком глубокая вложенность макросов
+		jp SkipStrC
+;Возврат из макроса (по ENDM): восстановить позицию после вызова и
+;освободить аргументы этого расширения (MacroArgTop = ctx.argOff).
+MacroReturn	ld a,(MacroDepth)
+		dec a
+		ld (MacroDepth),a
+		call MacroRetSlot	;HL -> запись стека контекста
+		ld a,(hl)		;retPage
+		ld (MacroJumpPage),a
+		inc hl
+		ld a,(hl)		;retAddr lo
+		ld (MacroJumpAddr),a
+		inc hl
+		ld a,(hl)		;retAddr hi
+		ld (MacroJumpAddr+1),a
+		inc hl
+		ld a,(hl)		;retLine lo
+		ld (MacroJumpLine),a
+		inc hl
+		ld a,(hl)		;retLine hi
+		ld (MacroJumpLine+1),a
+		inc hl			;recPtr lo
+		inc hl			;recPtr hi
+		inc hl			;-> argOff lo
+		ld a,(hl)
+		ld (MacroArgTop),a
+		inc hl
+		ld a,(hl)		;argOff hi
+		ld (MacroArgTop+1),a	;освободить аргументы
+		ld a,1
+		ld (MacroJumpFlag),a
+		ld sp,(RetAddres)
+		ret
+;Сохранить контекст в MacroRetStk[MacroDepth]:
+;retPage,retAddr(HL),retLine,recPtr(MacroRecFound),argOff(MacroArgOffTmp).
+MacroPushRet	push hl
+		ld a,(MacroDepth)
+		call MacroRetSlot
+		ld a,(TextPage)
+		ld (hl),a
+		inc hl
+		pop de			;DE = адрес возврата
+		ld (hl),e
+		inc hl
+		ld (hl),d
+		inc hl
+		ld de,(NumString)
+		ld (hl),e
+		inc hl
+		ld (hl),d
+		inc hl
+		ld de,(MacroRecFound)	;recPtr
+		ld (hl),e
+		inc hl
+		ld (hl),d
+		inc hl
+		ld de,(MacroArgOffTmp)	;argOff
+		ld (hl),e
+		inc hl
+		ld (hl),d
+		inc hl
+		ld de,(MacroExpandSeq)	;seq — номер этого расширения
+		ld (hl),e
+		inc hl
+		ld (hl),d
+		ret
+;Пропуск остатка текущей строки -> HL на начале следующей.
+;Учитывает случай, когда CR уже прочитан сканером (HL стоит на LF).
+MacroSkipEol	ld a,(hl)
+		cp #0a
+		jr nz,MSEol1
+		inc hl			;одинокий LF — CR уже за нами
+		ret
+MSEol1		ld a,#20
+		jp SStrC2		;скан до CR, затем LF -> следующая строка
+;HL = MacroRetStk + A*MacroCtxSize
+MacroRetSlot	ld hl,MacroRetStk
+		or a
+		ret z
+		ld bc,MacroCtxSize
+MRSlot		add hl,bc
+		dec a
+		jr nz,MRSlot
+		ret
+;Поиск макроса по имени в CmndBuf. CF=1 если найден, MacroBody* заполнено.
+MacroFind	ld a,(MacroCount)
+		or a
+		ret z
+		ld b,a
+		ld hl,MacroTbl
+MFind1		push bc
+		push hl
+		ld de,CmndBuf
+MFind2		ld a,(de)
+		cp (hl)
+		jr nz,MFindNx
+		or a
+		jr z,MFindOk
+		inc de
+		inc hl
+		jr MFind2
+MFindNx		pop hl
+		ld bc,MacroRecSize
+		add hl,bc
+		pop bc
+		djnz MFind1
+		or a			;NC — не найден
+		ret
+MFindOk		pop hl			;начало записи
+		ld (MacroRecFound),hl
+		ld de,MacroBodyOff
+		add hl,de		;-> bodyPage
+		ld a,(hl)
+		ld (MacroBodyPage),a
+		inc hl
+		ld a,(hl)
+		ld (MacroBodyAddr),a
+		inc hl
+		ld a,(hl)
+		ld (MacroBodyAddr+1),a
+		inc hl
+		ld a,(hl)
+		ld (MacroBodyLine),a
+		inc hl
+		ld a,(hl)
+		ld (MacroBodyLine+1),a
+		pop bc
+		scf
+		ret
+;Разбор параметров MACRO. HL=исходник (после имени), DE=поле params
+;записи. Копирует имена параметров как packed ASCIIZ с двойным 0.
+MacroParseParams
+MPP1		ld a,(hl)
+		cp #20
+		jr z,MPPadv
+		cp #09
+		jr z,MPPadv
+		cp ","
+		jr z,MPPadv
+		cp #0d
+		jr z,MPPend
+		cp #0a
+		jr z,MPPend
+		cp ";"
+		jr z,MPPend
+		call MacroIdChar	;начало идентификатора?
+		jr nc,MPPend
+MPP2		ld (de),a
+		inc de
+		inc hl
+		ld a,(hl)
+		call MacroIdChar
+		jr c,MPP2
+		xor a
+		ld (de),a		;0 после имени параметра
+		inc de
+		jr MPP1
+MPPadv		inc hl
+		jr MPP1
+MPPend		xor a
+		ld (de),a		;двойной 0 — конец списка параметров
+		ret
+;Разбор аргументов вызова. HL=исходник (после имени), аргументы пишутся
+;в MacroArgBuf с (MacroArgTop) как packed ASCIIZ; строки копируются
+;целиком. Верх MacroArgTop сдвигается. HL -> конец списка (CR/;).
+MacroParseArgs	ld de,(MacroArgTop)
+MPArg		ld a,(hl)		;пропуск ведущих пробелов
+		cp #20
+		jr z,MPAsp
+		cp #09
+		jr nz,MPAbody
+MPAsp		inc hl
+		jr MPArg
+MPAbody		cp #0d
+		jr z,MPAfin
+		cp #0a
+		jr z,MPAfin
+		cp ";"
+		jr z,MPAfin
+MPAc		ld a,(hl)
+		cp #0d
+		jr z,MPAlast
+		cp #0a
+		jr z,MPAlast
+		cp ";"
+		jr z,MPAlast
+		cp ","
+		jr z,MPAnext
+		cp "'"
+		jr z,MPAq
+		cp '"'
+		jr z,MPAq
+		ld (de),a
+		inc de
+		inc hl
+		jr MPAc
+MPAq		ld c,a			;копировать строку целиком
+		ld (de),a
+		inc de
+		inc hl
+MPAq1		ld a,(hl)
+		cp #0d
+		jr z,MPAlast
+		cp #0a
+		jr z,MPAlast
+		ld (de),a
+		inc de
+		inc hl
+		cp c
+		jr nz,MPAq1
+		jr MPAc
+MPAnext		xor a
+		ld (de),a		;терминатор аргумента
+		inc de
+		inc hl			;съесть запятую
+		jr MPArg
+MPAlast		xor a
+		ld (de),a		;терминатор последнего аргумента
+		inc de
+MPAfin		ld (MacroArgTop),de
+		ret
+;Подстановка одной строки тела макроса. Вход: HL=строка тела (в окне).
+;Выход: HL=MacroSubBuf (подставленная строка), MacroSrcNext=след.строка.
+;Заменяются идентификаторы, совпадающие с именами параметров активного
+;вызова; строки в кавычках копируются без изменений.
+MacroExpandLine	ld de,MacroSubBuf
+MEL1		ld a,(hl)
+		cp #0d
+		jp z,MELeol
+		cp #0a
+		jp z,MELeol
+		cp "'"
+		jp z,MELstr
+		cp '"'
+		jp z,MELstr
+		cp "."			;.метка — локальная, суффикс на вызов
+		jr z,MELdot
+		cp "@"			;@имя — literal-escape (без суффикса)
+		jr z,MELat
+		call MacroIdChar	;начало идентификатора?
+		jr c,MELid
+		ld (de),a		;прочий символ — копируем
+		inc de
+		inc hl
+		jp MEL1
+;.метка: копируем '.'+идентификатор и добавляем суффикс расширения.
+MELdot		inc hl			;за '.'
+		ld a,(hl)
+		call MacroIdChar
+		jr nc,MELdotLone	;одиночная '.' — как есть
+		ld a,"."
+		ld (de),a
+		inc de
+MELdot1		ld a,(hl)
+		call MacroIdChar
+		jr nc,MELdotSfx
+		ld (de),a
+		inc de
+		inc hl
+		jr MELdot1
+MELdotSfx	call MacroEmitSuffix
+		jp MEL1
+MELdotLone	ld a,"."
+		ld (de),a
+		inc de
+		jp MEL1
+;@имя / @.имя: снять '@', скопировать имя без суффикса и без подстановки.
+MELat		inc hl			;за '@'
+		ld a,(hl)
+		cp "."
+		jr nz,MELat1
+		ld a,"."
+		ld (de),a
+		inc de
+		inc hl			;за '.'
+MELat1		ld a,(hl)
+		call MacroIdChar
+		jp nc,MEL1
+		ld (de),a
+		inc de
+		inc hl
+		jr MELat1
+MELstr		ld c,a			;копировать строку в кавычках целиком
+		ld (de),a
+		inc de
+		inc hl
+MELs1		ld a,(hl)
+		cp #0d
+		jr z,MELeol
+		cp #0a
+		jr z,MELeol
+		ld (de),a
+		inc de
+		inc hl
+		cp c
+		jr nz,MELs1
+		jp MEL1
+MELid		push de			;собрать идентификатор в MacroTokBuf
+		ld de,MacroTokBuf
+MELid1		ld (de),a
+		inc de
+		inc hl
+		ld a,(hl)
+		call MacroIdChar
+		jr c,MELid1
+		xor a
+		ld (de),a		;0-терминатор токена
+		pop de			;DE = позиция вывода
+		call MacroMatchParam	;токен — параметр?
+		jr c,MELsubst
+		;не параметр — копируем токен как есть
+		push hl
+		ld hl,MacroTokBuf
+MELcp		ld a,(hl)
+		or a
+		jr z,MELcpEnd
+		ld (de),a
+		inc de
+		inc hl
+		jr MELcp
+MELcpEnd	pop hl
+		jp MEL1
+MELsubst	;HL2 (в BC) = аргумент; копируем его
+		push hl
+		ld h,b
+		ld l,c			;HL = аргумент
+MELsb		ld a,(hl)
+		or a
+		jr z,MELsbEnd
+		ld (de),a
+		inc de
+		inc hl
+		jr MELsb
+MELsbEnd	pop hl
+		jp MEL1
+MELeol		;конец строки: завершить SubBuf, продвинуть исходник
+		ld a,#0d
+		ld (de),a
+		inc de
+		ld a,#0a
+		ld (de),a
+		inc de
+		xor a
+		ld (de),a		;SubBuf = ...CR LF 0
+		;продвинуть HL исходника за CR(+LF) -> MacroSrcNext
+		ld a,(hl)		;терминатор строки (CR или LF)
+		inc hl
+		cp #0a
+		jr z,MELsetnext		;был LF — готово
+		ld a,(hl)		;был CR — пропустить возможный LF
+		cp #0a
+		jr nz,MELsetnext
+		inc hl
+MELsetnext	ld (MacroSrcNext),hl
+		ld hl,MacroSubBuf
+		ret
+;Токен MacroTokBuf — имя параметра активного вызова? Если да: CF=1 и
+;BC = адрес соответствующего аргумента в MacroArgBuf. Иначе NC.
+MacroMatchParam	push hl
+		push de
+		ld a,(MacroDepth)	;активный контекст = верх стека
+		dec a
+		call MacroRetSlot	;HL -> ctx
+		push hl			;ctx база
+		ld de,5
+		add hl,de
+		ld e,(hl)
+		inc hl
+		ld d,(hl)		;DE = recPtr
+		pop hl			;ctx база
+		ld bc,7
+		add hl,bc
+		ld c,(hl)
+		inc hl
+		ld b,(hl)		;BC = argOff (аргументы)
+		ld hl,MacroNameLen
+		add hl,de		;HL = список параметров (recPtr + NameLen)
+MMPloop		ld a,(hl)
+		or a
+		jr z,MMPnomatch		;конец списка параметров
+		call MacroCmpTok	;Z если параметр@HL == токен; HL -> его 0
+		jr z,MMPmatch
+		inc hl			;за 0 имени параметра
+		call MacroSkipArg	;BC -> следующий аргумент
+		jr MMPloop
+MMPmatch	pop de			;BC уже = адрес аргумента
+		pop hl
+		scf
+		ret
+MMPnomatch	pop de
+		pop hl
+		or a
+		ret
+;Сравнить имя параметра (HL) с MacroTokBuf. Z=равны. HL -> 0-терминатор
+;имени параметра. BC сохраняется.
+MacroCmpTok	push bc
+		push de
+		ld de,MacroTokBuf
+MCT1		ld a,(hl)
+		or a
+		jr z,MCTpend		;имя параметра кончилось
+		ld c,a
+		ld a,(de)
+		cp c
+		jr nz,MCTadv
+		inc hl
+		inc de
+		jr MCT1
+MCTpend		ld a,(de)		;оба ASCIIZ кончились?
+		or a
+		jr z,MCTeq
+		pop de
+		pop bc
+		or 1			;NZ, HL на 0 параметра
+		ret
+MCTeq		pop de
+		pop bc
+		xor a			;Z
+		ret
+MCTadv		ld a,(hl)		;доскан имени параметра до 0
+		or a
+		jr z,MCTne
+		inc hl
+		jr MCTadv
+MCTne		pop de
+		pop bc
+		or 1			;NZ
+		ret
+;BC -> следующий аргумент (пропустить текущий ASCIIZ).
+MacroSkipArg	ld a,(bc)
+		inc bc
+		or a
+		jr nz,MacroSkipArg
+		ret
+;Добавить в (DE) суффикс расширения "_XXXX" (seq активного вызова).
+;HL и BC сохраняются, DE продвигается.
+MacroEmitSuffix	push hl
+		push bc
+		ld a,(MacroDepth)
+		dec a
+		call MacroRetSlot	;HL -> ctx
+		ld bc,9
+		add hl,bc		;-> seq
+		ld c,(hl)
+		inc hl
+		ld b,(hl)		;BC = seq активного расширения
+		ld a,"_"
+		ld (de),a
+		inc de
+		ld a,b
+		call MacroEmitHex
+		ld a,c
+		call MacroEmitHex
+		pop bc
+		pop hl
+		ret
+;Записать A как 2 hex-цифры в (DE), DE += 2.
+MacroEmitHex	push af
+		rrca
+		rrca
+		rrca
+		rrca
+		call MacroEmitNib
+		pop af
+MacroEmitNib	and #0f
+		add a,#30
+		cp #3a
+		jr c,MEHok
+		add a,7
+MEHok		ld (de),a
+		inc de
+		ret
 _dup		ld c,a
 		ld a,(DupActive)
 		or a

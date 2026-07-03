@@ -145,7 +145,19 @@ This file tracks the staged work needed to add practical sjasmplus source compat
 - [x] Split the Sprinter executable into a small EXE loader and a resident OrgAsm core, with packed and unpacked build modes, to reduce low-memory pressure while restoring `MaxLoadFile` to 64.
 - [ ] Decide whether `ALIGN` is needed separately from `BLOCK`.
 - [ ] Define a deliberate boundary for unsupported sjasmplus features, especially `LUA`, `ENDLUA`, and `INCLUDELUA`.
-- [ ] Consider macro support only after the previous stages are stable.
+- [x] Macro support (sjasmplus form). `MACRO name [params] ... ENDM` +
+  invocation `name args`. Implemented via in-place body replay (DUP-style jump
+  + return at `ENDM`, `MacroJump*`/`MacroRetStk` in orgasm.asm/d_cmnd.asm) with
+  a per-line substitution hook (`MacroExpandLine`): parameters replaced by
+  argument text, `.`-labels uniquified per call (deterministic per-pass
+  `MacroExpandSeq` suffix), `@` literal-escape, `LOCAL` accepted as no-op,
+  nesting to 8 levels. Command tokens now accept digits/underscore after the
+  first letter (`ScanCmnd` uses `MacroIdChar` + `CapsLetter`), so macro names may
+  contain digits (e.g. `Emit3`), max 9 chars. Regression: `examples/MACRO`.
+  Follow-ups: MASM label-first form `name MACRO ...` (needs a `ScanString` hook so
+  `name` isn't added as a label), real `LOCAL` uniquification for non-`.` names,
+  MASM `&`/`%`/`<...>`/`!` operators, macro names longer than 9 chars, and
+  macro-body error diagnostics that show the call site.
 - [ ] Revisit low-memory workspace pressure before adding more parser features; the loader/core split restored `MaxLoadFile` to 64, but `ComBuffer` and the stack still share the top of the resident core workspace.
 - [x] Add ASM examples for every newly supported extended sjasmplus directive.
 - [ ] Document the supported sjasmplus subset and explicitly unsupported features in `docs/` in Russian and English.

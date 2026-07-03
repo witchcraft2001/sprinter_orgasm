@@ -88,7 +88,10 @@ copy_example_file() {
   local dst="$2"
 
   if is_example_text_file "$dst"; then
-    awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$src" > "$package_dir/EXAMPLES/$dst"
+    # CRLF, then convert to CP866 for the Sprinter (ASCII is unchanged)
+    awk '{ sub(/\r$/, ""); printf "%s\r\n", $0 }' "$src" \
+      | iconv -f UTF-8 -t CP866 \
+      > "$package_dir/EXAMPLES/$dst"
   else
     cp "$src" "$package_dir/EXAMPLES/$dst"
   fi

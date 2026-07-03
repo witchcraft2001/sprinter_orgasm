@@ -321,6 +321,50 @@ Value:          byte #24
 
 `DEFINE name value` adds a numeric name that can be used in expressions and `IFDEF` checks; `UNDEFINE name` removes a previously defined name. OrgAsm supports `IF expr`, `IFN expr`, `IFDEF name`, `IFNDEF name`, `ELSEIF expr`, `ELSE`, and `ENDIF`. Condition expressions must be resolvable at the directive location. Inactive branches are skipped to the end of the line without parsing labels, mnemonics, or invalid code. Conditional directives can be chained with other directives through `:`, for example `IFNDEF X : DEFINE X 1 : ENDIF`.
 
+### Macros (MACRO / ENDM)
+
+```asm
+                macro Pair v1, v2       ; define
+                byte v1
+                byte v2
+                endm
+
+                Pair #11, #22           ; call -> byte #11 / byte #22
+
+                macro Ref               ; local label per invocation
+.here   byte #ee
+                word .here              ; refers to this call's .here
+                endm
+                Ref
+                Ref                     ; no "duplicate label" error
+```
+
+`MACRO name [p1, p2, ...]` ... `ENDM` defines a macro; the body is stored and
+not assembled at the definition point. A macro is invoked by writing its name
+in the command position, followed by comma-separated arguments: `name arg1, arg2`.
+On invocation the body is assembled in place, with each parameter name replaced
+textually by the corresponding argument text; text inside `'...'` / `"..."`
+string literals is left unchanged. Macros may call other macros (nested up to 8
+levels); a macro must be defined before it is used.
+
+Local labels: a `.label` written inside a macro body is made unique for every
+invocation (both its definition and references get the same per-call suffix), so
+a macro that defines internal labels can be called repeatedly without a
+"duplicate label" error. Prefix an identifier with `@` to use it literally
+(no per-call suffix, no parameter substitution) — for example `@.shared` is a
+local label shared across invocations. `LOCAL name[, ...]` is accepted for MASM
+source compatibility but is a no-op (use `.labels` for per-call locality). A
+non-`.` global label defined inside a macro is *not* uniquified and will clash
+if the macro is called more than once.
+
+Compatibility notes: the sjasmplus definition form `MACRO name ...` is
+supported. A macro name starts with a letter and may contain letters, digits,
+and underscores (up to 9 characters; letters are matched case-insensitively).
+Parameters are substituted as whole identifiers, so avoid naming a parameter the
+same as a register or a hex-digit sequence that appears in the body. The MASM
+operators `&`, `%`, `<...>`, `!` and the label-first form `name MACRO ...` are
+not supported.
+
 ## Z80 Syntax Notes
 
 OrgAsm supports documented Z80 instructions and several common extensions:
@@ -346,6 +390,7 @@ Examples are stored in `examples/`:
 - `TASM` - TASM-compatible `DISP`/`ENT`, `DD`/`DEFD`/`DWORD`, `DUP`/`EDUP`, `OUTPUT`/`OUTEND`, and grouped binary numbers;
 - `DEVICE` - Sprinter `DEVICE`/`MMU`/`SLOT`/`PAGE`, `SAVEDEV`, and banked `INCBIN`;
 - `ZX128` - sjasmplus `DEVICE ZXSPECTRUM128` banked output with `SLOT`/`PAGE`, `MMU`, `SAVEBIN`, and `SAVEDEV`;
+- `MACRO` - `MACRO`/`ENDM` with parameter substitution and per-call local `.`-labels;
 - `ERRORS` - intentionally invalid example for checking `/L` and active `ERROR`.
 
 Each example directory contains a Sprinter make `makefile` and a `build.bat` file for users without make.

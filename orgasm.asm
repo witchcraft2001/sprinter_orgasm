@@ -520,6 +520,7 @@ ComStr9         ld hl,(RepFAdr) ;создаем имя файла-репорта
                 jp c,Error
                 xor a
                 ld (TabLabel),a ;инициализация таблицы меток
+                ld (MacroCount),a ;таблица макросов пуста (заполняется на 1-м проходе)
 
                 call InitDeviceState ;DEVICE-режим выключен, слоты не назначены
 
@@ -567,6 +568,14 @@ AsmF2           ld hl,CRLF
                 ld (ErrorPass),hl
                 xor a
                 ld (CondDepth),a
+                ld (MacroSkip),a
+                ld (MacroDepth),a
+                ld (MacroJumpFlag),a
+                ld hl,MacroArgBuf
+                ld (MacroArgTop),hl
+                ld hl,0
+                ld (MacroExpandSeq),hl
+                xor a
                 ld (DupActive),a
                 ld (DupPendingFlag),a
                 ld (DupJumpFlag),a
@@ -606,7 +615,18 @@ AsemblFile      ld (BegString),hl
                 rst #10         ;печать сообщения о текущей строке
                 pop hl
 
+                ld a,(MacroDepth) ;идёт расширение макроса?
+                or a
+                call nz,MacroExpandLine ;HL -> подставленная строка, MacroSrcNext
                 call ScanString ;компиляция строки
+                ld a,(MacroJumpFlag) ;если был переход/возврат макроса - HL за ним
+                or a
+                jr nz,AsmMacDone
+                ld a,(MacroDepth)
+                or a
+                jr z,AsmMacDone
+                ld hl,(MacroSrcNext) ;продолжить со следующей строки тела
+AsmMacDone
                 ld a,(DupPendingFlag)
                 or a
                 jr z,AsmNoDupPending
@@ -622,7 +642,7 @@ AsemblFile      ld (BegString),hl
 AsmNoDupPending
                 ld a,(DupJumpFlag)
                 or a
-                jr z,AsmNoDupJump
+                jr z,MacroJumpChk
                 xor a
                 ld (DupJumpFlag),a
                 ld a,(DupJumpPage)
@@ -631,6 +651,18 @@ AsmNoDupPending
                 ld hl,(DupJumpLine)
                 ld (NumString),hl
                 ld hl,(DupJumpAdr)
+                jp AsemblFile
+MacroJumpChk    ld a,(MacroJumpFlag)    ;переход на тело/возврат макроса
+                or a
+                jr z,AsmNoDupJump
+                xor a
+                ld (MacroJumpFlag),a
+                ld a,(MacroJumpPage)
+                ld (TextPage),a
+                call SetBankAsm
+                ld hl,(MacroJumpLine)
+                ld (NumString),hl
+                ld hl,(MacroJumpAddr)
                 jp AsemblFile
 AsmNoDupJump
                 push af
@@ -770,6 +802,11 @@ AsmF4           ld a,(PhaseFlag);вначале проверяем все фла
                 ld b,SyntaxEr
                 or a
                 call nz,ErrorAsm;вывод сообщения об ошибке
+                ld a,(MacroSkip)
+                ld hl,(BegString)
+                ld b,SyntaxEr   ;тело MACRO без ENDM
+                or a
+                call nz,ErrorAsm
                 ld a,(DupActive)
                 ld hl,(BegString)
                 ld b,SyntaxEr
@@ -2125,6 +2162,16 @@ ObjSegNextTmp   dw 0
 LastLineCR      db 0            ;предыдущий прочитанный байт был CR
 CondActive      db #ff          ;#ff - текущий блок активен, #00 - пропуск
 CondDepth       db 0            ;глубина условной компиляции
+MacroSkip       db 0            ;>0 - идёт пропуск тела MACRO (глубина вложенности)
+MacroDepth      db 0            ;глубина активного расширения макроса
+MacroJumpFlag   db 0            ;#01 - главному циклу перейти на MacroJump*
+MacroJumpPage   db 0            ;цель перехода: лог.страница исходника
+MacroJumpAddr   dw 0            ;цель перехода: адрес строки
+MacroJumpLine   dw 0            ;цель перехода: номер строки
+MacroBodyPage   db 0            ;результат MacroFind: старт тела (страница)
+MacroBodyAddr   dw 0            ;результат MacroFind: старт тела (адрес)
+MacroBodyLine   dw 0            ;результат MacroFind: старт тела (номер строки)
+MacroRecPtr     dw 0            ;адрес записи макроса при захвате (парсинг)
 CondDelim       db 0            ;текущий разделитель условной директивы
 CondValue       db 0            ;рабочее значение условия
 CondPage2       db 0            ;рабочее сохранение окна Page2
@@ -2158,6 +2205,35 @@ LoadFileRecSize equ 12          ;размер записи TblLoadFile
                 ;+9 - банк строки с именем файла или #ff для основного файла (1)
                 ;+10 - адрес строки с именем файла (2)
 TabLabel        equ Win2Org     ;начало таблицы меток
+;Таблица макросов (Stage: макросы). Заполняется на 1-м проходе, живёт до
+;конца компиляции. Тело хранится ПО ССЫЛКЕ на резидентный исходник.
+;Запись фиксированного размера:
+;  имя (ASCIIZ, MacroNameLen)
+;  параметры (packed ASCIIZ-список, двойной 0 в конце, MacroParmsLen)
+;  bodyPage(1) + bodyAddr(2) + bodyLine(2)
+MaxMacro        equ 16          ;максимум определений макросов
+MacroNameLen    equ 20          ;имя макроса с 0-терминатором
+MacroParmsLen   equ 40          ;packed-список имён параметров
+MacroBodyOff    equ MacroNameLen+MacroParmsLen
+MacroRecSize    equ MacroBodyOff+5
+MacroCount      db 0            ;число определённых макросов
+MacroTbl        ds MacroRecSize*MaxMacro
+MaxMacroDepth   equ 8           ;максимальная вложенность расширений
+;Стек контекста на каждый активный вызов:
+;  retPage(1)+retAddr(2)+retLine(2)+recPtr(2)+argOff(2)+seq(2) = 11 байт.
+;recPtr — запись макроса (для имён параметров), argOff — смещение
+;аргументов текущего вызова в MacroArgBuf, seq — номер расширения для
+;суффикса локальных .-меток.
+MacroCtxSize    equ 11
+MacroRetStk     ds MacroCtxSize*MaxMacroDepth
+MacroArgBuf     ds 256          ;аргументы вызовов (packed ASCIIZ, стек по offset)
+MacroArgTop     dw 0            ;след.свободное смещение в MacroArgBuf
+MacroSubBuf     ds 256          ;строка тела после подстановки (для ScanString)
+MacroTokBuf     ds 40           ;текущий идентификатор при подстановке
+MacroSrcNext    dw 0            ;адрес следующей строки исходника при расширении
+MacroRecFound   dw 0            ;запись макроса, найденного MacroFind
+MacroArgOffTmp  dw 0            ;argOff текущего вызова (для MacroPushRet)
+MacroExpandSeq  dw 0            ;счётчик расширений (суффикс .-меток); сброс на проход
 MaxSaveReq      equ 8
 SaveReqTypeLinear equ 0
 SaveReqTypeDevMap equ 1

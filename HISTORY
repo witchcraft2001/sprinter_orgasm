@@ -10,7 +10,11 @@
  - совместимость DEVICE с sjasmplus: ZXSPECTRUM48..2048 и
    AMSTRADCPC464/6128/PLUS включают банкированный режим с корректным
    числом страниц; NONE/NOSLOT64K/ZXSPECTRUMNEXT — линейный режим
- - примеры DEVICE и ZX128 для проверки banks, SAVEDEV и INCBIN
+ - макросы MACRO/ENDM (форма sjasmplus): подстановка параметров,
+   локальные .-метки уникальные на каждый вызов, @-escape, приём LOCAL,
+   вложенные вызовы
+ - примеры DEVICE, ZX128 и MACRO
+ - примеры на floppy/в архиве теперь конвертируются в CP866
 
 Изменено:
 
