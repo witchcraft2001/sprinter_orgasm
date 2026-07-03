@@ -1613,132 +1613,144 @@ IBErrorDSS	call RestoreCurPath
 ;              ставит ORG в a.
 ;PAGE n      — назначает страницу n текущему слоту (после SLOT).
 ;
-;DEVICE [name][,N]
+;DEVICE <name>[,<param>]
+;Имя ищется в DevNameTab (полное совпадение до разделителя, без учёта
+;регистра). Устройства с моделью «16К-страница × 4 слота» (все
+;ZXSPECTRUM до 2048 включительно и все AMSTRADCPC) включают
+;банкированный backend с корректным числом страниц. Модели, не
+;укладывающиеся в этот backend (ZXSPECTRUMNEXT — 8К/8 слотов,
+;NOSLOT64K — плоские 64К, ZXSPECTRUM4096/8192 — >128 страниц) и NONE
+;принимаются для совместимости, но работают в линейном режиме.
+;DEVICE SPRINTER[,N] — N задаёт число виртуальных страниц (1..MaxDevPages).
 _device		call SkipSpace
-		call CapsLetter
-		cp "S"			;SPRINTER ?
-		jp z,_devSprinter
-		cp "N"			;NONE / NOSLOT64K ?
-		jp z,_devN
-		cp "Z"			;ZXSPECTRUM... ?
-		jp z,_devZX
-		cp "A"			;AMSTRADCPC... ?
-		jp z,_devAmstrad
-		ld b,SyntaxEr
-		jp SkipStrC
-_devSprinter
-		ld de,_devNameSprinter
-		call _devMatchText
-		jp nc,_devSyntax
-		cp ","
-		jr nz,_devSprNoN
-		ld a,(hl)
-		inc hl
-		call GetVar2		;DE = N
-		ld (CondDelim),a
-		ld a,d
-		or a
-		jr nz,_devSprDflt	;>255 → default
-		ld a,e
-		or a
-		jr z,_devSprDflt	;0 → default
-		cp MaxDevPages+1
-		jr nc,_devSprDflt
-		ld (DeviceMaxPages),a
-		jr _devSprApply
-_devSprNoN	ld (CondDelim),a
-		jr _devSprDflt0
-_devSprDflt
-_devSprDflt0	ld a,MaxDevPages
-		ld (DeviceMaxPages),a
-_devSprApply	ld a,1
-		ld (DeviceMode),a
-		ld a,(CondDelim)
-		ld b,0
-		ret
-_devN		push hl
-		ld de,_devNameNone
-		call _devMatchText
-		jr nc,_devNNoNone
-		pop bc
-		jr _devCompatDevice
-_devNNoNone	pop hl
-		ld de,_devNameNoSlot64K
-		call _devMatchText
-		jr c,_devCompatDevice
-		jr _devSyntax
-_devZX		ld de,_devNameZXSpectrum
-		call _devMatchText
-		jr nc,_devSyntax
 		dec hl
-		call _devSkipName	;48/128/.../NEXT
-		jr _devCompatDevice
-_devAmstrad	ld de,_devNameAmstradCPC
-		call _devMatchText
-		jr nc,_devSyntax
-		dec hl
-		call _devSkipName	;464/6128/PLUS
-		jr _devCompatDevice
-_devCompatDevice
-		ld (CondDelim),a
-		cp ","
-		jr nz,_devCompatApply
-		ld a,(hl)
-		inc hl
-		call GetVar2		;sjasmplus RAMTOP/параметр — принимаем, игнорируем
-		ld (CondDelim),a
-_devCompatApply
-		xor a
-		ld (DeviceMode),a
-		ld (DeviceMaxPages),a
-		ld a,(CondDelim)
-		ld b,0
-		ret
-_devSyntax	ld b,SyntaxEr
-		jp SkipStrC
-;Пропуск идентификатора (буквы/цифры/_) до первого разделителя.
-_devSkipName	ld a,(hl)
-		inc hl
-		cp "_"
-		jr z,_devSkipName
-		cp "0"
-		jr c,_devSkipNameEnd
-		cp "9"+1
-		jr c,_devSkipName
-		call CapsLetter
-		cp "A"
-		jr c,_devSkipNameEnd
-		cp "Z"+1
-		jr c,_devSkipName
-_devSkipNameEnd dec hl
-		ld a,(hl)
-		inc hl
-		ret
-;Сравнение остатка имени DEVICE с ASCIIZ-шаблоном.
-;Вход: HL — исходник после первого символа, DE — шаблон без первого символа.
-;Выход: C=1 если совпало, A/HL указывают на первый символ после шаблона.
-_devMatchText	ld a,(de)
+		ld (DevNamePtr),hl	;начало имени устройства в исходнике
+		ld hl,DevNameTab
+_devNext	ld a,(hl)
 		or a
-		jr z,_devMatchOk
+		jp z,_devSyntax		;имя не распознано
+		ld de,(DevNamePtr)
+_devCmp		ld a,(hl)		;символ имени из таблицы
+		or a
+		jr z,_devNameEnd	;имя из таблицы кончилось
 		ld c,a
-		ld a,(hl)
-		inc hl
+		ld a,(de)		;символ имени из исходника
+		inc de
 		call CapsLetter
 		cp c
-		jr nz,_devMatchNo
-		inc de
-		jr _devMatchText
-_devMatchNo	or a
-		ret
-_devMatchOk	ld a,(hl)
+		jr nz,_devSkipRec	;не совпало — к следующей записи
 		inc hl
-		scf
+		jr _devCmp
+_devNameEnd	ld a,(de)		;символ после совпавшего имени
+		call _devIsNameChar
+		jr c,_devSkipRec	;токен длиннее записи — не то устройство
+		inc hl			;HL → байт flags
+		ld c,(hl)
+		inc hl			;HL → байт pages
+		ld b,(hl)
+		ex de,hl		;HL = исходник на разделителе
+		ld a,c
+		ld (DevFlagsTmp),a
+		and 1			;банкированный режим?
+		jr z,_devLinear
+		ld a,b
+		ld (DeviceMaxPages),a
+		ld a,1
+		ld (DeviceMode),a
+		jr _devParam
+_devLinear	xor a
+		ld (DeviceMode),a
+		ld (DeviceMaxPages),a
+_devParam	ld a,(hl)		;разделитель после имени
+		inc hl
+		cp #20
+		call z,SkipSpace
+		cp #09
+		call z,SkipSpace
+		ld (CondDelim),a
+		cp ","
+		jr nz,_devDone
+		ld a,(hl)
+		inc hl
+		call GetVar2		;значение параметра → DE
+		ld (CondDelim),a
+		ld a,(DevFlagsTmp)
+		and 2			;параметр = число страниц? (только SPRINTER)
+		jr z,_devDone		;иначе (sjasmplus RAMTOP и т.п.) — игнор
+		ld a,d
+		or a
+		jr nz,_devDone		;>255 → оставить умолчание
+		ld a,e
+		or a
+		jr z,_devDone		;0 → умолчание
+		cp MaxDevPages+1
+		jr nc,_devDone		;>MaxDevPages → умолчание
+		ld (DeviceMaxPages),a
+_devDone	ld a,(CondDelim)
+		ld b,0
 		ret
-_devNameSprinter db "PRINTER",0
-_devNameNone    db "ONE",0
-_devNameNoSlot64K db "OSLOT64K",0
-_devNameZXSpectrum db "XSPECTRUM",0
-_devNameAmstradCPC db "MSTRADCPC",0
+;Пропуск текущей записи таблицы до начала следующей.
+_devSkipRec	ld a,(hl)
+		inc hl
+		or a
+		jr nz,_devSkipRec	;до нуля-терминатора имени
+		inc hl			;пропустить flags
+		inc hl			;пропустить pages → следующая запись
+		jr _devNext
+_devSyntax	ld b,SyntaxEr
+		jp SkipStrC
+;Буква/цифра/подчёркивание? → C=1 (символ входит в идентификатор).
+_devIsNameChar	cp "_"
+		jr z,_devICyes
+		cp "0"
+		jr c,_devICno
+		cp "9"+1
+		jr c,_devICyes
+		call CapsLetter
+		cp "A"
+		jr c,_devICno
+		cp "Z"+1
+		jr c,_devICyes
+_devICno	or a
+		ret
+_devICyes	scf
+		ret
+;Таблица устройств: <имя ASCIIZ>, flags(1), pages(1).
+;flags bit0 = банкированный backend (16К×4 слота);
+;flags bit1 = параметр «,N» задаёт число страниц (только SPRINTER).
+;pages — число виртуальных страниц для DevCheckPage (капы: OrgAsm
+;поддерживает максимум MaxDevPages=128).
+DevNameTab	db "SPRINTER",0
+		db 3,MaxDevPages
+		db "ZXSPECTRUM48",0
+		db 1,4
+		db "ZXSPECTRUM128",0
+		db 1,8
+		db "ZXSPECTRUM256",0
+		db 1,16
+		db "ZXSPECTRUM512",0
+		db 1,32
+		db "ZXSPECTRUM1024",0
+		db 1,64
+		db "ZXSPECTRUM2048",0
+		db 1,128
+		db "ZXSPECTRUM4096",0
+		db 1,128		;sjasmplus: 256 страниц — ограничено 128
+		db "ZXSPECTRUM8192",0
+		db 1,128		;sjasmplus: 512 страниц — ограничено 128
+		db "ZXSPECTRUMNEXT",0
+		db 0,0			;8К/8 слотов — линейный режим
+		db "AMSTRADCPC464",0
+		db 1,4
+		db "AMSTRADCPC6128",0
+		db 1,8
+		db "AMSTRADCPCPLUS",0
+		db 1,32
+		db "NOSLOT64K",0
+		db 0,0			;плоские 64К — линейный режим
+		db "NONE",0
+		db 0,0
+		db 0			;конец таблицы
 ;
 ;SLOT expr — слот 0..3 либо Z80-адрес. Если значение < 4, это индекс
 ;слота. Если значение >= 4, трактуется как Z80-адрес и слот

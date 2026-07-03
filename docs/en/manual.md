@@ -221,7 +221,26 @@ In `DEVICE SPRINTER` mode, the inserted bytes are written to the current virtual
                 device none
 ```
 
-`DEVICE SPRINTER[,pages]` enables the Sprinter banked backend: the visible assembly address remains a Z80 address, but generated object bytes are written to virtual 16K pages through the four slots #0000, #4000, #8000, and #C000. `pages` sets the maximum number of virtual pages; without it, OrgAsm uses its built-in maximum. `DEVICE NONE` returns to the normal linear backend. `ZXSPECTRUM*`, `NOSLOT64K`, and `AMSTRADCPC*` names are accepted as compatible linear modes.
+`DEVICE SPRINTER[,pages]` enables the Sprinter banked backend: the visible assembly address remains a Z80 address, but generated object bytes are written to virtual 16K pages through the four slots #0000, #4000, #8000, and #C000. `pages` sets the maximum number of virtual pages; without it, OrgAsm uses its built-in maximum (128).
+
+For sjasmplus source compatibility, the ZX Spectrum and Amstrad CPC device names that share the same "16K page × 4 slot" model also enable the banked backend, with the page count sjasmplus uses:
+
+| Device | Pages | Mode |
+|---|---|---|
+| `ZXSPECTRUM48` | 4 | banked |
+| `ZXSPECTRUM128` | 8 | banked |
+| `ZXSPECTRUM256` | 16 | banked |
+| `ZXSPECTRUM512` | 32 | banked |
+| `ZXSPECTRUM1024` | 64 | banked |
+| `ZXSPECTRUM2048` | 128 | banked |
+| `ZXSPECTRUM4096` / `ZXSPECTRUM8192` | 128 (capped) | banked |
+| `AMSTRADCPC464` | 4 | banked |
+| `AMSTRADCPC6128` | 8 | banked |
+| `AMSTRADCPCPLUS` | 32 | banked |
+| `SPRINTER[,N]` | N or 128 | banked |
+| `ZXSPECTRUMNEXT`, `NOSLOT64K`, `NONE` | — | linear |
+
+`SLOT`, `PAGE`, `MMU`, `SAVEBIN`, and `SAVEDEV` therefore bank correctly for these devices. `DEVICE NONE` returns to the normal linear backend. `ZXSPECTRUMNEXT` (8K pages, 8 slots) and `NOSLOT64K` (flat 64K) do not fit OrgAsm's 16K/4-slot backend and are accepted only as linear modes; `ZXSPECTRUM4096`/`8192` are clamped to OrgAsm's 128-page maximum, so only pages 0..127 are usable. OrgAsm's default slot→page mapping is page = slot number; source that relies on a device's default power-on mapping should set an explicit `MMU`/`SLOT`+`PAGE`. ZX-specific save formats (`SAVESNA`, `SAVETAP`, `SAVENEX`) are not implemented.
 
 `SLOT n|address` selects the current slot for later `PAGE` directives: pass either a slot index 0..3 or any address inside the required 16K slot. `PAGE n` maps a virtual page to the current slot. `MMU slot,page[,address]` maps a page to a slot and, when the third argument is present, also sets the current assembly address. If bytes are written to an unmapped slot, OrgAsm uses the page with the same number as the slot.
 
@@ -326,6 +345,7 @@ Examples are stored in `examples/`:
 - `RELJMP` - relative `JR`/`DJNZ` branches and regular expressions through `$+N`, `$-N`, labels, and `label+offset`;
 - `TASM` - TASM-compatible `DISP`/`ENT`, `DD`/`DEFD`/`DWORD`, `DUP`/`EDUP`, `OUTPUT`/`OUTEND`, and grouped binary numbers;
 - `DEVICE` - Sprinter `DEVICE`/`MMU`/`SLOT`/`PAGE`, `SAVEDEV`, and banked `INCBIN`;
+- `ZX128` - sjasmplus `DEVICE ZXSPECTRUM128` banked output with `SLOT`/`PAGE`, `MMU`, `SAVEBIN`, and `SAVEDEV`;
 - `ERRORS` - intentionally invalid example for checking `/L` and active `ERROR`.
 
 Each example directory contains a Sprinter make `makefile` and a `build.bat` file for users without make.

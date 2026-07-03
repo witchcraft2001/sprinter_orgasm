@@ -102,6 +102,15 @@ This file tracks the staged work needed to add practical sjasmplus source compat
   - `SLOT n|address`
   - `PAGE n`
   - `MMU slot,page[,address]`
+- [x] Accept the full sjasmplus `DEVICE` name set so sources with those
+  directives assemble. Table-driven `_device` (`DevNameTab` in `d_cmnd.asm`):
+  the 16K-page/4-slot families (`ZXSPECTRUM48/128/256/512/1024/2048`,
+  `AMSTRADCPC464/6128/PLUS`) enable the banked backend with sjasmplus page
+  counts; `ZXSPECTRUM4096/8192` are clamped to the 128-page cap;
+  `ZXSPECTRUMNEXT` (8K/8-slot), `NOSLOT64K` (flat 64K) and `NONE` stay
+  linear. Regression: `examples/ZX128`. Follow-ups: per-device default
+  power-on slot maps, `ZXSPECTRUMNEXT`/`NOSLOT64K` native models, and
+  `SAVESNA`/`SAVETAP`/`SAVENEX` are not implemented.
 - [x] Make `ORG` in device mode write to the currently mapped virtual page while preserving the visible Z80 address.
 - [ ] Extend regular label metadata with page number, keeping `EQU` labels as pure expression values unless an explicit page is provided.
 - [ ] Add page-aware expression helpers compatible with sjasmplus where practical:

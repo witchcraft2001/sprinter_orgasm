@@ -2183,6 +2183,8 @@ DeviceMaxPages  db 0            ;N из DEVICE SPRINTER,N (1..MaxDevPages)
 DevCurSlot      db 0            ;текущий слот, выбранный директивой SLOT
 DevSlotPage     ds 4            ;виртуальная страница, привязанная к слоту
                                 ;(#FF — слот не назначен)
+DevNamePtr      dw 0            ;начало имени в директиве DEVICE (парсинг)
+DevFlagsTmp     db 0            ;флаги найденного устройства (парсинг)
 MaxDevPages     equ 128         ;максимум поддерживаемых виртуальных страниц
                                 ;(2 МБ банкированного output'а)
 DevPageDSSId    ds MaxDevPages  ;DSS block ID на каждую вирт.страницу

@@ -7,7 +7,10 @@
    SLOT, PAGE и MMU для записи кода в виртуальные 16К-страницы
  - SAVEDEV для сохранения диапазона из виртуальных страниц
  - поддержка SAVEBIN, OUTPUT/OUTEND и INCBIN в DEVICE-режиме
- - пример DEVICE для проверки banks, SAVEDEV и INCBIN
+ - совместимость DEVICE с sjasmplus: ZXSPECTRUM48..2048 и
+   AMSTRADCPC464/6128/PLUS включают банкированный режим с корректным
+   числом страниц; NONE/NOSLOT64K/ZXSPECTRUMNEXT — линейный режим
+ - примеры DEVICE и ZX128 для проверки banks, SAVEDEV и INCBIN
 
 Изменено:
 
